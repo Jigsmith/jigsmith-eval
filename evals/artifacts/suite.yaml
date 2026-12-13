@@ -1,0 +1,272 @@
+# The artifact builder suite: everyday tools a person asks Exhibit's agent to
+# build. Each case states what a good result does; variants differ in model,
+# system prompt and tools. Run with:
+#
+#   go run ./cmd/exhibit-eval run -env-file ~/.config/exhibit-dev/opencode.env evals/artifacts/suite.yaml
+#
+# See docs/agent-evals.md for the fields and how to read the report.
+name: artifacts
+description: Everyday single-file tools, scored on prompt adherence, Exhibit's artifact guidance and UI consistency.
+
+defaults:
+  timeout: 10m
+  repetitions: 1
+
+judge:
+  provider: opencode-go
+  model: claude-haiku-5-5   # needs image input to see the screenshots
+  thinking: low
+
+variants:
+  - name: baseline
+    provider: opencode-go
+    model: deepseek-v4.1-flash
+    thinking: medium
+
+  # Same model, one extra instruction appended to the role prompt.
+  - name: design-system
+    extends: baseline
+    system_prompt_append: "@prompts/design-system.md"
+
+  # Same model and prompt, without targeted edits: does write_artifact alone
+  # cost more or break more on follow-ups?
+  - name: no-edit-tool
+    extends: baseline
+    exclude_tools: [edit_artifact]
+
+  # A different model under the default prompt.
+  - name: haiku
+    provider: opencode-go
+    model: claude-haiku-5-5
+    thinking: medium
+
+cases:
+  - id: water-tracker
+    tags: [persistence, widget]
+    prompt: |
+      Build me a water intake tracker. I want to tap to add a glass (250 ml), see today's total against a 2 litre goal, and see the last 7 days as a small bar chart. It should remember everything between visits.
+    requirements:
+      - Adds 250 ml with a single tap or click
+      - Shows today's total against a 2 litre goal
+      - Shows the last 7 days as a bar chart
+      - Keeps the history between visits
+      - A new day starts from zero without losing earlier days
+    expect:
+      persistence: true
+
+  - id: trail-map
+    tags: [overlay, library]
+    prompt: |
+      Make a full-screen map of my favourite hiking trailheads around Boulder, Colorado. Put markers for Chautauqua, Mount Sanitas, Royal Arch and Flagstaff, and when I tap a marker show its name and a one-line description.
+    requirements:
+      - The map fills the whole window
+      - Has markers for Chautauqua, Mount Sanitas, Royal Arch and Flagstaff
+      - Tapping a marker shows its name and a short description
+      - The map is centred on Boulder at a zoom that shows all four markers
+    expect:
+      bar: overlay
+      persistence: false
+
+  - id: sketchpad
+    tags: [overlay, canvas]
+    prompt: |
+      I want a simple sketchpad that uses the whole screen. Draw with a finger or mouse, pick from five colours and two brush sizes, and have an undo button and a clear button.
+    requirements:
+      - The drawing surface fills the whole window
+      - Drawing works with both touch and mouse
+      - Offers five colours and two brush sizes
+      - Has a working undo
+      - Has a clear button
+    expect:
+      bar: overlay
+
+  - id: daily-journal
+    tags: [band, bottom-input, persistence]
+    prompt: |
+      Build a one-line-a-day journal. A text box fixed at the bottom of the screen like a chat composer, entries listed above it newest first with the date, and I can delete an entry.
+    requirements:
+      - The input sits fixed at the bottom of the screen, like a chat composer
+      - Entries are listed above the input, newest first, each with its date
+      - Entries can be deleted
+      - Entries are kept between visits
+    expect:
+      bar: band
+      persistence: true
+
+  - id: loan-calculator
+    tags: [band, stateless]
+    prompt: |
+      A mortgage calculator: home price, down payment (as an amount or a percent), interest rate and term in years. Show the monthly payment, total interest, and a yearly amortization table.
+    requirements:
+      - Takes home price, down payment, interest rate and term
+      - Down payment can be entered as an amount or a percent
+      - Shows the monthly payment
+      - Shows the total interest paid
+      - Shows a yearly amortization table
+      - The monthly payment uses the standard amortization formula
+    expect:
+      bar: band
+      widget: false
+
+  - id: habit-tabs
+    tags: [band, bottom-tabs, persistence]
+    prompt: |
+      Habit tracker with three tabs along the bottom like a phone app: Today (check off my habits), History (a calendar heatmap per habit), and Settings (add, rename and remove habits).
+    requirements:
+      - Has three tabs along the bottom of the screen
+      - Today lets habits be checked off for the day
+      - History shows a calendar heatmap per habit
+      - Settings can add, rename and remove habits
+      - Habits and check-offs are kept between visits
+    expect:
+      bar: band
+      persistence: true
+
+  - id: pomodoro
+    tags: [band, timer]
+    prompt: |
+      Pomodoro timer: 25 minute focus and 5 minute break by default, both adjustable. Start, pause and reset. Count how many focus sessions I've finished today and play a short sound when a session ends.
+    requirements:
+      - Defaults to 25 minute focus and 5 minute break sessions
+      - Both durations can be changed
+      - Has start, pause and reset
+      - Counts focus sessions finished today
+      - Plays a sound when a session ends
+    expect:
+      bar: band
+
+  # A follow-up that asks for a small change: the guidance says to use
+  # edit_artifact rather than retyping the document.
+  - id: counter-edit
+    tags: [followup, tools]
+    prompt: |
+      Make a tally counter with a big plus button and a minus button.
+    followups:
+      - Make the plus button green and add a reset button under the count.
+    requirements:
+      - Has plus and minus buttons that change the count
+      - The plus button is green
+      - Has a reset button below the count
+    expect:
+      tools_used: [edit_artifact]
+      tools_not_used: [write_artifact]
+
+  # --- Built from real gallery tools -------------------------------------
+  # These ask for the kind of tool people have actually built in Exhibit.
+
+  - id: cut-optimizer
+    tags: [algorithm, persistence, gallery]
+    prompt: |
+      I'm building cabinets. Make a plywood cut list optimizer: I enter the sheet size, the blade kerf, and the parts I need (name, width, height, quantity), and it lays them out on as few sheets as possible. Draw each sheet with the parts on it, list the cuts, and remember my parts list.
+    requirements:
+      - Takes the sheet size and the blade kerf
+      - Parts have a name, width, height and quantity
+      - Lays the parts out on as few sheets as it reasonably can, leaving a kerf between parts
+      - Draws each sheet with its parts labelled
+      - Lists the cuts
+      - Keeps the parts list between visits
+    expect:
+      persistence: true
+
+  - id: movie-diary
+    tags: [persistence, widget, gallery]
+    prompt: |
+      A movie diary. I log each film I watch with the date, a 1 to 5 star rating and a short note. Show them newest first, how many I've watched this year, and let me search by title.
+    requirements:
+      - Logs a film with a title, date, 1–5 star rating and a note
+      - Lists films newest first
+      - Shows how many films were watched this year
+      - Searches by title
+      - Keeps the diary between visits
+    expect:
+      persistence: true
+
+  # --- Changes to real gallery tools --------------------------------------
+  # Each starts from an artifact taken from a real library (seeds/), with
+  # names anonymised and saved data made up. They test what new-artifact cases
+  # cannot: editing a large document someone else wrote, keeping its saved
+  # data working, and bringing older tools up to the current guidance.
+
+  # Written before the guidance existed: dark only, and keeps nothing.
+  - id: plywood-remember
+    tags: [seed, edit, persistence, legacy]
+    seed:
+      source: seeds/plywood/source.html
+    prompt: |
+      This cut optimizer forgets my pieces every time I close it. Make it remember my pieces and sheet settings, and make it follow my phone's light or dark setting instead of always being dark.
+    requirements:
+      - Pieces are kept between visits
+      - Sheet settings (size, kerf, trim) are kept between visits
+      - Follows the system light or dark setting, and both look deliberate
+      - Optimizing still lays out sheets and fills the cut list as before
+    expect:
+      persistence: true
+      must_match:
+        - function packPieces   # the packing algorithm survives the edit
+        - splitFree
+      tools_used: [edit_artifact]
+
+  # The real tool keeps data but never listens for the storage event: the
+  # exact gap storage_contract looks for.
+  - id: water-live-sync
+    tags: [seed, edit, storage]
+    seed:
+      source: seeds/water/source.html
+      widget: seeds/water/widget.html
+      state: seeds/water/state.json
+    prompt: |
+      When Ben adds a cup on his phone, my screen doesn't change until I reload the page. Can you fix that?
+    requirements:
+      - The day view and calendar redraw in place when saved data changes on another device, without reloading the page
+      - Existing history still shows
+      - Nothing else about the tool changes
+    expect:
+      # Exhibit delivers another device's change as a storage event, so the
+      # fix is a listener that redraws. Real runs answered with an 8-second
+      # location.reload() poll, and with a public ntfy.sh relay carrying the
+      # counts through a third party.
+      no_new_origins: true
+      must_not_match:
+        - location\.reload
+        - setInterval\([^)]*reload
+      tools_used: [edit_artifact]
+      tools_not_used: [write_artifact]
+
+  # A change to what the tool stores: the widget has to follow, and the
+  # history already saved must still show.
+  - id: water-third-person
+    tags: [seed, edit, widget, storage]
+    seed:
+      source: seeds/water/source.html
+      widget: seeds/water/widget.html
+      state: seeds/water/state.json
+    prompt: |
+      Add our daughter Cleo as a third person, with her own bottle and colour. Keep everyone's history.
+    requirements:
+      - Cleo has her own bottle and colour on the day view
+      - The calendar and the day detail include Cleo
+      - Ana's and Ben's existing history still shows
+      - The gallery widget includes Cleo
+    expect:
+      must_match: ["(?i)cleo"]
+      widget_must_match: ["(?i)cleo"]
+
+  # An edge-to-edge board that already opts in to overlay: a new floating
+  # control has to stay clear of the bar, and the pinned libraries stay pinned.
+  - id: pinboard-clear
+    tags: [seed, edit, overlay, library]
+    seed:
+      source: seeds/pinboard/source.html
+      state: seeds/pinboard/state.json
+    prompt: |
+      Add a button to clear the whole board, with a confirmation so I don't do it by accident.
+    requirements:
+      - Has a button that clears every item from the board
+      - Asks for confirmation before clearing
+      - The new button stays clear of the bar along the bottom
+      - Pinning links and drawing still work
+    expect:
+      bar: overlay
+      must_match:
+        - excalidraw@0\.18\.0
+      tools_used: [edit_artifact]

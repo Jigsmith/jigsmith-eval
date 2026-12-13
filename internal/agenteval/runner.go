@@ -1,0 +1,312 @@
+package agenteval
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Options controls one run of a suite.
+type Options struct {
+	// Adapter is the executable for the Exhibit revision under test.
+	Adapter string
+	info    *adapterInfo
+	// OutDir receives results.json, summary.md, report.html and runs/.
+	OutDir string
+	PiBin  string
+	// Parallel is how many conversations run at once, across all variants.
+	Parallel int
+	// Repetitions, when positive, overrides the suite's.
+	Repetitions int
+	// Chromium is the browser to render with: a path, "" to find one, or
+	// "off" to skip rendering.
+	Chromium string
+	// NoJudge skips the model judge even when the suite configures one.
+	NoJudge bool
+	// KeepWork keeps each variant's instance (database, blobs, agent scratch)
+	// under OutDir/.work for debugging; otherwise it is removed.
+	KeepWork bool
+	// Env looks up API keys; nil means os.Getenv.
+	Env func(string) string
+	Log io.Writer
+
+	// judge replaces the configured judge; tests use it.
+	judge judge
+}
+
+// RunSuite executes every (variant, case, repetition) of the suite and writes the
+// results. Setup and storage errors fail the suite. A conversation failure
+// is recorded in its Run so other conversations can continue.
+func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
+	if opt.Env == nil {
+		opt.Env = os.Getenv
+	}
+	if opt.Log == nil {
+		opt.Log = io.Discard
+	}
+	if opt.Parallel <= 0 {
+		opt.Parallel = 2
+	}
+	reps := s.Defaults.Repetitions
+	if opt.Repetitions > 0 {
+		reps = opt.Repetitions
+	}
+	pi, err := exec.LookPath(opt.PiBin)
+	if err != nil {
+		return nil, fmt.Errorf("pi binary %q not found: %w", opt.PiBin, err)
+	}
+	// Both the agent and judge run Pi from a fresh working directory.
+	opt.PiBin, err = filepath.Abs(pi)
+	if err != nil {
+		return nil, err
+	}
+	outDir, err := filepath.Abs(opt.OutDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := opt.prepare(ctx); err != nil {
+		return nil, err
+	}
+	serverLog, err := os.OpenFile(filepath.Join(outDir, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = serverLog.Close() }()
+	workDir := filepath.Join(outDir, ".work")
+	if err := os.Mkdir(workDir, 0700); err != nil {
+		return nil, err
+	}
+	if !opt.KeepWork {
+		defer func() {
+			if err := os.RemoveAll(workDir); err != nil {
+				_, _ = fmt.Fprintf(opt.Log, "could not remove private workspace: %v\n", err)
+			}
+		}()
+	}
+
+	res := &Results{Suite: s.Name, StartedAt: time.Now().UTC(), GitCommit: opt.info.Revision, Cases: s.Cases, Judge: s.Judge}
+
+	harnesses := map[string]*harness{}
+	defer func() {
+		for _, h := range harnesses {
+			h.close()
+		}
+	}()
+	for _, v := range s.Variants {
+		h, err := newHarness(ctx, opt, workDir, serverLog, s, v)
+		if err != nil {
+			return nil, err
+		}
+		harnesses[v.Name] = h
+		res.Variants = append(res.Variants, VariantRecord{Variant: v, SystemPrompt: h.systemPrompt})
+	}
+
+	j := opt.judge
+	if j == nil && s.Judge != nil && !opt.NoJudge {
+		pj, err := newPiJudge(opt, s)
+		if err != nil {
+			return nil, err
+		}
+		j = pj
+	}
+	if opt.NoJudge {
+		j, res.Judge = nil, nil
+	}
+
+	var br *browser
+	if opt.Chromium != "off" {
+		if bin := FindChromium(opt.Chromium); bin == "" {
+			_, _ = fmt.Fprintln(opt.Log, "no Chromium found: skipping the browser pass (set -chromium or CHROMIUM_BIN)")
+		} else if br, err = newBrowser(bin); err != nil {
+			if opt.Chromium != "" {
+				return nil, fmt.Errorf("browser unavailable (use -chromium off to disable rendering): %w", err)
+			}
+			_, _ = fmt.Fprintf(opt.Log, "skipping the browser pass: %v\n", err)
+			br = nil
+		} else {
+			defer br.Close()
+		}
+	}
+
+	type job struct {
+		v   Variant
+		c   Case
+		rep int
+	}
+	var jobs []job
+	// Interleave variants so a run stopped early still compares them evenly.
+	for rep := 1; rep <= reps; rep++ {
+		for _, c := range s.Cases {
+			for _, v := range s.Variants {
+				jobs = append(jobs, job{v, c, rep})
+			}
+		}
+	}
+	_, _ = fmt.Fprintf(opt.Log, "%s: %d conversation(s) — %d variant(s) × %d case(s) × %d repetition(s)\n",
+		s.Name, len(jobs), len(s.Variants), len(s.Cases), reps)
+
+	runs := make([]*Run, len(jobs))
+	writeErrors := make([]error, len(jobs))
+	queue := make(chan int)
+	var wg sync.WaitGroup
+	var logMu sync.Mutex
+	done := 0
+	for w := 0; w < opt.Parallel; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range queue {
+				jb := jobs[i]
+				r, err := runOne(ctx, harnesses[jb.v.Name], jb.c, jb.rep, outDir, br, j, s.Judge)
+				if err != nil {
+					r.Error = err.Error()
+					writeErrors[i] = err
+				}
+				runs[i] = r
+				logMu.Lock()
+				done++
+				_, _ = fmt.Fprintf(opt.Log, "[%d/%d] %s\n", done, len(jobs), runLine(r))
+				logMu.Unlock()
+			}
+		}()
+	}
+	for i := range jobs {
+		if ctx.Err() != nil {
+			break
+		}
+		queue <- i
+	}
+	close(queue)
+	wg.Wait()
+	for _, r := range runs {
+		if r != nil {
+			res.Runs = append(res.Runs, r)
+		}
+	}
+	res.Duration = time.Since(res.StartedAt).Seconds()
+	return res, errors.Join(ctx.Err(), errors.Join(writeErrors...), WriteResults(outDir, res))
+}
+
+// runOne runs and scores one conversation, writing its files as it goes.
+func runOne(ctx context.Context, h *harness, c Case, rep int, outDir string, br *browser, j judge, judging *Judging) (r *Run, writeErr error) {
+	rel := filepath.Join("runs", h.variant.Name, c.ID, fmt.Sprintf("r%d", rep))
+	dir := filepath.Join(outDir, rel)
+	r = &Run{Variant: h.variant.Name, Case: c.ID, Repetition: rep, Dir: filepath.ToSlash(rel), StartedAt: time.Now().UTC()}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return r, err
+	}
+	defer func() {
+		if writeErr == nil {
+			writeErr = writeJSON(filepath.Join(dir, "run.json"), r)
+		}
+	}()
+
+	conv, err := h.converse(ctx, c)
+	r.Duration = time.Since(r.StartedAt).Seconds()
+	if conv != nil {
+		r.Process, r.Reply = conv.Process, conv.Reply
+		if writeErr := writeConversation(dir, conv); writeErr != nil {
+			return r, writeErr
+		}
+	}
+	if err != nil {
+		r.Error = err.Error()
+		if conv == nil || conv.Source == "" {
+			return r, nil
+		}
+	}
+	r.ArtifactID, r.Title, r.SourceSize, r.HasWidget = conv.ArtifactID, conv.Title, len(conv.Source), conv.Widget != ""
+
+	r.Checks = runChecks(c, conv)
+	r.Consistency = measureConsistency(parseDocument(conv.Source))
+
+	var shots []string
+	if br != nil {
+		r.Browser = br.render(ctx, outDir, rel, r.HasWidget)
+		r.Checks = append(r.Checks, browserChecks(r.Browser)...)
+		for _, s := range r.Browser.Shots {
+			if !strings.HasPrefix(s.Name, "widget") {
+				shots = append(shots, filepath.Join(outDir, s.File))
+			}
+		}
+	}
+	if j != nil {
+		if judging != nil && judging.Screenshots != nil && !*judging.Screenshots {
+			shots = nil
+		}
+		in := judgeInput{Case: c, Reply: conv.Reply, SourceFile: filepath.Join(dir, "artifact.html"), Screenshots: shots}
+		if r.HasWidget {
+			in.WidgetFile = filepath.Join(dir, "widget.html")
+		}
+		r.Judgement = j.Judge(ctx, in)
+	}
+	return r, nil
+}
+
+func runLine(r *Run) string {
+	head := fmt.Sprintf("%s / %s #%d", r.Variant, r.Case, r.Repetition)
+	if r.Error != "" && r.SourceSize == 0 {
+		return head + " — failed: " + r.Error
+	}
+	line := fmt.Sprintf("%s — %.0fs, %d tool call(s), $%.4f", head, r.Duration, r.Process.TotalToolCalls(), r.Process.CostUSD)
+	if rate := r.CheckRate(); rate >= 0 {
+		line += fmt.Sprintf(", checks %.0f%%", rate*100)
+	}
+	if r.Judgement != nil {
+		if r.Judgement.Error != "" {
+			line += ", judge failed: " + r.Judgement.Error
+		} else {
+			line += fmt.Sprintf(", judge %.2f", r.Judgement.Overall)
+		}
+	}
+	if r.Error != "" {
+		line += " (" + r.Error + ")"
+	}
+	return line
+}
+
+// Only grade a conversation after all inputs have been saved successfully.
+func writeConversation(dir string, conv *conversation) error {
+	var b bytes.Buffer
+	for _, ev := range conv.Events {
+		b.Write(bytes.TrimSpace(ev))
+		b.WriteByte('\n')
+	}
+	files := map[string][]byte{"events.jsonl": b.Bytes()}
+	if conv.Reply != "" {
+		files["reply.md"] = []byte(conv.Reply + "\n")
+	}
+	if conv.Source != "" {
+		files["artifact.html"] = []byte(conv.Source)
+		files["export.html"] = conv.Export
+	}
+	if conv.Widget != "" {
+		files["widget.html"] = []byte(conv.Widget)
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
+}

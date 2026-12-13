@@ -1,0 +1,6 @@
+/evals/results/
+/bin/
+/exhibit-eval
+.env
+*.env
+*.test
