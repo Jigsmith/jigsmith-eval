@@ -340,6 +340,12 @@ func TestWorkflowVerifiesLabeledValues(t *testing.T) {
 	for _, c := range s.Cases {
 		cases[c.ID] = c.Workflow
 	}
+	require.NotEmpty(t, cases["play-spelling-trainer"][2].unmet("Incorrect: 2 of 3\nPractice again"))
+	packing := cases["plan-packing-list"]
+	for _, step := range packing[2:4] {
+		require.NotEmpty(t, step.unmet("Merino socks · 240 g\nPower bank · 420 g\nTotal 660 g\nPacked 420 g · 1 of 2 items"))
+	}
+	require.NotEmpty(t, packing[4].unmet("Power bank · 420 g\nPacked 240 g · 0 of 1 items"))
 	base := cases["math-base-convert"]
 	require.Empty(t, base[1].unmet("Binary: 0B111111111111\nOctal: 0o7777\nHexadecimal: 0xFFF"))
 	require.NotEmpty(t, base[1].unmet("Binary 1111111111111\nOctal 17777\nHex 1FFF"))

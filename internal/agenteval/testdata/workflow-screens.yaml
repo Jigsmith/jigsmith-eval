@@ -154,7 +154,7 @@ plan-packing-list:
   - "Clothing\nMerino socks · 240 g\nElectronics\nPower bank · 420 g\nTotal 660 g"
   - &packed "Merino socks · 240 g\nPower bank · 420 g\nTotal 660 g\nPacked 240 g · 1 of 2 items"
   - *packed
-  - "Power bank · 420 g\n0 of 1 items packed"
+  - "Power bank · 420 g\nPacked 0 g · 0 of 1 items packed"
 plan-shift-rota:
   - &maya "Maya 07:00 – 14:30\n7.5 h\n0 conflicts"
   - "Maya 07:00 – 14:30\nMaya 12:00 – 13:00\n8.5 h\n1 conflict"

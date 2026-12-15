@@ -409,7 +409,7 @@
     - goal: Spell the final word 'nebula' correctly to finish the round.
       max_actions: 4
       see:
-        - '(?i)Correct\s*:?\s*2\s*(?:of|/)\s*3\b'
+        - '(?i)\bCorrect\s*:?\s*2\s*(?:of|/)\s*3\b'
         - '(?i)(practice again|round complete|summary)\b'
 
 - id: play-lights-out

@@ -172,7 +172,7 @@
 
 - id: plan-packing-list
   prompt: |
-    Build a trip packing list. Add items with a name, category, quantity and weight per item in grams. Group items by category, show each line weight, the total weight and the packed weight in grams, and show a packed count like 1 of 2 items packed. Let me check items off as packed. Keep the list and check-offs between visits.
+    Build a trip packing list. Add items with a name, category, quantity and weight per item in grams. Group items by category, show each line weight, the total weight and the packed weight in grams, and show a packed count like 1 of 2 items packed. Label the packed weight with Packed followed by the number of grams. Let me check items off as packed. Keep the list and check-offs between visits.
   followups:
     - Add a button that clears only the packed items from the list.
   requirements:
@@ -198,19 +198,21 @@
       max_actions: 3
       see:
         - '(?i)\b1\s*(?:of|/)\s*2\b'
-        - '(?is)packed.{0,60}240\s*(?:g|grams?)|240\s*(?:g|grams?).{0,60}packed'
+        - '(?i)\bpacked(?:\s+weight)?[\s:=·|]+240(?:\.0+)?\s*(?:g|grams?)\b'
     - reload: true
       see:
         - '(?i)Merino\s+socks'
         - '(?i)Power\s+bank'
         - '(?i)\b660\s*(?:g|grams?)\b'
         - '(?i)\b1\s*(?:of|/)\s*2\b'
+        - '(?i)\bpacked(?:\s+weight)?[\s:=·|]+240(?:\.0+)?\s*(?:g|grams?)\b'
     - goal: "Use the clear packed button so only unpacked items remain."
       max_actions: 4
       see:
         - '(?i)Power\s+bank'
         - '(?i)\b420\s*(?:g|grams?)\b'
         - '(?i)\b0\s*(?:of|/)\s*1\b'
+        - '(?i)\bpacked(?:\s+weight)?[\s:=·|]+0(?:\.0+)?\s*(?:g|grams?)\b'
       absent:
         - '(?i)Merino\s+socks'
 
