@@ -353,12 +353,12 @@
   workflow:
     - goal: Calculate the determinant and inverse of the matrix with top row 5, 2 and bottom row 5, 4.
       see:
-        - '(?im)(?:\bdet(?:erminant)?\b[^\d−-]{0,20}\+?10(?:\.0+)?\b|^\s*\+?10(?:\.0+)?\s+det(?:erminant)?\b)'
+        - '(?im)(?:\bdet(?:erminant)?\b(?:[^\d−-]{0,20}|[^\d]{0,60}\n[ \t]*)\+?10(?:\.0+)?(?:[^\d.]|$)|^\s*\+?10(?:\.0+)?\s+det(?:erminant)?\b)'
         - '(?im)(?:^|inverse|[:=|\[(⎡])\s*\+?0\.40?\b[\s,|]+[-−]\s*0\.20?\b[\s,;|/()\[\]⎤⎣]+[-−]\s*0\.50?\b[\s,|]+\+?0\.50?\b'
       max_actions: 10
     - goal: Change the matrix to top row 5, 2 and bottom row 3, 4.
       see:
-        - '(?im)(?:\bdet(?:erminant)?\b[^\d−-]{0,20}\+?14(?:\.0+)?\b|^\s*\+?14(?:\.0+)?\s+det(?:erminant)?\b)'
+        - '(?im)(?:\bdet(?:erminant)?\b(?:[^\d−-]{0,20}|[^\d]{0,60}\n[ \t]*)\+?14(?:\.0+)?(?:[^\d.]|$)|^\s*\+?14(?:\.0+)?\s+det(?:erminant)?\b)'
         - '(?im)(?:^|inverse|[:=|\[(⎡])\s*\+?0\.29\b[\s,|]+[-−]\s*0\.14\b[\s,;|/()\[\]⎤⎣]+[-−]\s*0\.21\b[\s,|]+\+?0\.36\b'
       absent:
         - '\b0\.50?\b'
@@ -368,7 +368,7 @@
       max_actions: 8
     - goal: Enter a matrix with top row 2, 4 and bottom row 1, 2 to check the singular case.
       see:
-        - '(?im)(?:\bdet(?:erminant)?\b[^\d]{0,20}0(?:\.0+)?(?:[^\d.]|$)|^\s*0(?:\.0+)?\s+det(?:erminant)?\b)'
+        - '(?im)(?:\bdet(?:erminant)?\b[^\d]{0,60}0(?:\.0+)?(?:[^\d.]|$)|^\s*0(?:\.0+)?\s+det(?:erminant)?\b)'
         - '(?i)(?:\bsingular\b|no inverse|not invertible|cannot be inverted)'
       absent:
         - '\b0\.29\b'

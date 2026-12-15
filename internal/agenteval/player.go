@@ -26,11 +26,12 @@ type Control struct {
 }
 
 type screen struct {
-	Text     string    `json:"text"`
-	Controls []Control `json:"controls"`
-	Width    int       `json:"width"`
-	Height   int       `json:"height"`
-	Scroll   int       `json:"scroll"`
+	Text          string    `json:"text"`
+	TextTruncated bool      `json:"text_truncated,omitempty"`
+	Controls      []Control `json:"controls"`
+	Width         int       `json:"width"`
+	Height        int       `json:"height"`
+	Scroll        int       `json:"scroll"`
 }
 
 type action struct {
@@ -57,11 +58,14 @@ type observation struct {
 	Remaining int       `json:"actions_left"`
 	Screen    screen    `json:"screen"`
 	History   []attempt `json:"history,omitempty"`
+	Reminder  string    `json:"format_reminder,omitempty"`
 }
 
 type navigator interface {
 	next(context.Context, observation, string) (plan, float64, error)
 }
+
+var errMalformedPlan = errors.New("malformed player response")
 
 type piPlayer struct {
 	call   piCall
@@ -80,7 +84,10 @@ func newPlayer(opt Options, p *Player) (navigator, error) {
 func (p piPlayer) next(ctx context.Context, in observation, shot string) (plan, float64, error) {
 	// Bound the prompt independently of the page size. Keep the full text for
 	// local assertions in the caller.
-	in.Screen.Text = clip(in.Screen.Text, 6000)
+	if len(in.Screen.Text) > 6000 {
+		in.Screen.Text = clip(in.Screen.Text, 6000)
+		in.Screen.TextTruncated = true
+	}
 	message, err := json.Marshal(in)
 	if err != nil {
 		return plan{}, 0, err
@@ -97,7 +104,10 @@ func (p piPlayer) next(ctx context.Context, in observation, shot string) (plan, 
 		return plan{}, cost, err
 	}
 	result, err := parsePlan(reply)
-	return result, cost, err
+	if err != nil {
+		return plan{}, cost, fmt.Errorf("%w: %v", errMalformedPlan, err)
+	}
+	return result, cost, nil
 }
 
 func clip(text string, n int) string {
@@ -124,7 +134,8 @@ func parsePlan(reply string) (plan, error) {
 	if err := dec.Decode(&p); err != nil {
 		return p, fmt.Errorf("invalid player response: %w", err)
 	}
-	if len(p.Actions) > 5 || (len(p.Actions) > 0) == (strings.TrimSpace(p.Blocked) != "") {
+	p.Blocked = strings.TrimSpace(p.Blocked)
+	if len(p.Actions) > 5 || (len(p.Actions) > 0) == (p.Blocked != "") {
 		return p, errors.New("expected 1–5 actions or a blocked reason")
 	}
 	for _, a := range p.Actions {

@@ -102,7 +102,7 @@
       max_actions: 6
 
 - id: organize-task-status-undo
-  prompt: Build a task list where each task has a title, a tag and an Open or Done status. Let me add tasks, filter by tag, move a task between Open and Done, and save tasks between visits. Under each title show a line reading Status followed by Open or Done.
+  prompt: Build a task list where each task has a title, a tag and an Open or Done status. Let me add tasks, filter by tag, move a task between Open and Done, and save tasks between visits. Immediately below each title show a line reading Status followed by Open or Done.
   followups:
     - Also add an Undo button that reverses the most recent status change.
   requirements:
@@ -115,31 +115,33 @@
     - goal: Add a task titled "Restock honey jars" with the tag Market and status Open.
       see:
         - '(?s)(?:Restock honey jars.{0,180}Market|Market.{0,180}Restock honey jars)'
-        - '(?is)Restock honey jars.{0,75}?\bstatus\s*:?\s*Open\b'
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Open\b'
       max_actions: 12
     - goal: Add a task titled "Repair folding table" with the tag Workshop and status Open.
       see:
         - '(?s)(?:Repair folding table.{0,180}Workshop|Workshop.{0,180}Repair folding table)'
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Open\b'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
       max_actions: 12
     - goal: Mark the task "Restock honey jars" as Done.
       see:
-        - '(?is)Restock honey jars.{0,75}?\bstatus\s*:?\s*Done\b'
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Done\b'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
       max_actions: 6
     - goal: Use Undo to reverse the last status change.
       see:
-        - '(?is)Restock honey jars.{0,75}?\bstatus\s*:?\s*Open\b'
-      absent:
-        - '(?is)Restock honey jars.{0,75}?\bstatus\s*:?\s*Done\b'
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Open\b'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
       max_actions: 4
     - goal: Filter the tasks to the Workshop tag.
       see:
-        - 'Repair folding table'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
       absent:
         - 'Restock honey jars'
       max_actions: 6
 
 - id: organize-bookshelf-unread-toggle
-  prompt: Build a personal bookshelf where each book has a title, author, genre and a plain status badge reading Read or Unread. Let me add books, search by title or author, filter by genre or read status, and show each book's details. Save the bookshelf between visits.
+  prompt: Build a personal bookshelf where each book has a title, author, genre and a plain status badge reading Read or Unread immediately after its title. Let me add books, search by title or author, filter by genre or read status, and show each book's details. Save the bookshelf between visits.
   followups:
     - Add a separate Toggle status button on each book that switches it between Read and Unread without changing the status badge wording.
   requirements:
@@ -152,23 +154,26 @@
     - goal: Add "The Salt Orchard" by Nell Arden in the Fiction genre with status Unread.
       see:
         - '(?s)(?:The Salt Orchard.{0,180}Nell Arden|Nell Arden.{0,180}The Salt Orchard)'
-        - '(?s)The Salt Orchard.{0,180}Unread'
+        - '(?i)The Salt Orchard\s+Unread\b'
       max_actions: 12
     - goal: Add "Signals in Amber" by Piotr Vale in the Science genre with status Unread.
       see:
         - '(?s)(?:Signals in Amber.{0,180}Piotr Vale|Piotr Vale.{0,180}Signals in Amber)'
+        - '(?i)The Salt Orchard\s+Unread\b'
+        - '(?i)Signals in Amber\s+Unread\b'
       max_actions: 12
     - reload: true
       see:
-        - 'The Salt Orchard'
-        - 'Signals in Amber'
+        - '(?i)The Salt Orchard\s+Unread\b'
+        - '(?i)Signals in Amber\s+Unread\b'
     - goal: Use the Toggle status button on "The Salt Orchard" to change it from Unread to Read.
       see:
-        - '(?s)The Salt Orchard.{0,200}\bRead\b'
+        - '(?i)The Salt Orchard\s+Read\b'
+        - '(?i)Signals in Amber\s+Unread\b'
       max_actions: 6
     - goal: Filter the bookshelf to show only Unread books.
       see:
-        - 'Signals in Amber'
+        - '(?i)Signals in Amber\s+Unread\b'
       absent:
         - 'The Salt Orchard'
       max_actions: 6
@@ -207,7 +212,7 @@
       max_actions: 6
 
 - id: organize-supplies-quantity-undo
-  prompt: Build a household supply inventory where each item has a name, room, category and quantity. Let me add items, increase or decrease quantity, filter to items with quantity below three, and search by name. Save the inventory between visits.
+  prompt: Build a household supply inventory where each item has a name, room, category and quantity. Immediately after the name show the word Quantity followed by the count. Let me add items, increase or decrease quantity, filter to items with quantity below three, and search by name. Save the inventory between visits.
   followups:
     - Add an Undo button that restores the previous quantity after an increase or decrease.
   requirements:
@@ -220,29 +225,33 @@
     - goal: Add "AA rechargeable batteries" in the Utility closet, category Power, with quantity 4.
       see:
         - '(?s)(?:AA rechargeable batteries.{0,200}Utility closet|Utility closet.{0,200}AA rechargeable batteries)'
-        - '(?s)(?:AA rechargeable batteries.{0,180}\b4\b|\b4\b.{0,180}AA rechargeable batteries)'
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*4\b'
       max_actions: 12
     - goal: Add "Garden twine spools" at the Potting bench, category Garden, with quantity 2.
       see:
         - '(?s)(?:Garden twine spools.{0,200}Potting bench|Potting bench.{0,200}Garden twine spools)'
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*4\b'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
       max_actions: 12
     - goal: Decrease the quantity of "AA rechargeable batteries" by one.
       see:
-        - '(?s)(?:AA rechargeable batteries.{0,180}\b3\b|\b3\b.{0,180}AA rechargeable batteries)'
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*3\b'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
       max_actions: 6
     - goal: Use Undo to restore the previous quantity of "AA rechargeable batteries".
       see:
-        - '(?s)(?:AA rechargeable batteries.{0,180}\b4\b|\b4\b.{0,180}AA rechargeable batteries)'
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*4\b'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
       max_actions: 4
     - goal: Filter the inventory to show items with quantity below three.
       see:
-        - 'Garden twine spools'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
       absent:
         - 'AA rechargeable batteries'
       max_actions: 6
 
 - id: organize-workshop-board-move
-  prompt: Build a simple project board for a small workshop. Each task has a title, project, priority (High, Medium or Low) and a status (Backlog, Active or Finished). Let me add tasks, move a task between statuses with buttons while showing its current status as a badge reading Status followed by its value, and filter tasks by status. No need to save data after closing.
+  prompt: Build a simple project board for a small workshop. Each task has a title, project, priority (High, Medium or Low) and a status (Backlog, Active or Finished). Let me add tasks, move a task between statuses with buttons while showing a badge immediately after the title that reads Status followed by its value, and filter tasks by status. No need to save data after closing.
   requirements:
     - Tasks show their title, project, priority and status badge.
     - Moving a task changes its displayed status.
@@ -252,25 +261,27 @@
     - goal: Add "Tune the band saw" to the Mill Room project with High priority and Backlog status.
       see:
         - '(?s)(?:Tune the band saw.{0,220}Mill Room|Mill Room.{0,220}Tune the band saw)'
-        - '(?is)Tune the band saw.{0,75}?\bstatus\s*:?\s*Backlog\b'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Backlog\b'
       max_actions: 12
     - goal: Add "Paint shelf brackets" to the Finishing project with Low priority and Backlog status.
       see:
         - '(?s)(?:Paint shelf brackets.{0,220}Finishing|Finishing.{0,220}Paint shelf brackets)'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Backlog\b'
+        - '(?i)Paint shelf brackets\s+Status\s*:?\s*Backlog\b'
       max_actions: 12
     - goal: Move the task "Tune the band saw" from Backlog to Active.
       see:
-        - '(?is)Tune the band saw.{0,75}?\bstatus\s*:?\s*Active\b'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Active\b'
+        - '(?i)Paint shelf brackets\s+Status\s*:?\s*Backlog\b'
       max_actions: 8
     - goal: Move the task "Paint shelf brackets" from Backlog to Finished.
       see:
-        - '(?is)Paint shelf brackets.{0,75}?\bstatus\s*:?\s*Finished\b'
-      absent:
-        - '(?is)Paint shelf brackets.{0,75}?\bstatus\s*:?\s*Backlog\b'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Active\b'
+        - '(?i)Paint shelf brackets\s+Status\s*:?\s*Finished\b'
       max_actions: 8
     - goal: Filter the board to the Active status.
       see:
-        - 'Tune the band saw'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Active\b'
       absent:
         - 'Paint shelf brackets'
       max_actions: 6
@@ -309,7 +320,7 @@
       max_actions: 6
 
 - id: organize-tool-loans-return
-  prompt: Build a tool lending log for a community workshop. Each loan has a tool name, borrower and a status of Lent or Returned. Let me add loans, mark a loan Returned with a button, search by borrower and filter by status. Display a line reading Status followed by Lent or Returned under each tool name. Show the borrower and save the log between visits.
+  prompt: Build a tool lending log for a community workshop. Each loan has a tool name, borrower and a status of Lent or Returned. Let me add loans, mark a loan Returned with a button, search by borrower and filter by status. Display a line reading Status followed by Lent or Returned immediately after each tool name. Show the borrower and save the log between visits.
   requirements:
     - Loans show their tool name, borrower and status.
     - Marking a loan Returned updates its visible status.
@@ -320,23 +331,26 @@
     - goal: Add a loan for "Tile nippers" borrowed by Marisol Quintero with status Lent.
       see:
         - '(?s)(?:Tile nippers.{0,200}Marisol Quintero|Marisol Quintero.{0,200}Tile nippers)'
-        - '(?is)Tile nippers.{0,75}?\bstatus\s*:?\s*Lent\b'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Lent\b'
       max_actions: 12
     - goal: Add a loan for "Digital caliper" borrowed by Devon Ashby with status Lent.
       see:
         - '(?s)(?:Digital caliper.{0,200}Devon Ashby|Devon Ashby.{0,200}Digital caliper)'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Lent\b'
+        - '(?i)Digital caliper\s+Status\s*:?\s*Lent\b'
       max_actions: 12
     - reload: true
       see:
-        - 'Tile nippers'
-        - 'Digital caliper'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Lent\b'
+        - '(?i)Digital caliper\s+Status\s*:?\s*Lent\b'
     - goal: Mark the loan for "Tile nippers" as Returned.
       see:
-        - '(?is)Tile nippers.{0,75}?\bstatus\s*:?\s*Returned\b'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Returned\b'
+        - '(?i)Digital caliper\s+Status\s*:?\s*Lent\b'
       max_actions: 8
     - goal: Filter the log to show only Returned loans.
       see:
-        - 'Tile nippers'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Returned\b'
       absent:
         - 'Digital caliper'
       max_actions: 6

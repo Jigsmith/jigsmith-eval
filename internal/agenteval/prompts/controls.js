@@ -2,12 +2,10 @@
 // script, selectors, local storage or hidden form fields.
 (action => {
   const visibility = {opacityProperty: true, visibilityProperty: true};
-  // A nonempty layout box can still be outside the part an ancestor
-  // paints. Keep scrollable content available, but exclude clipped text.
-  function rendered(el, rect) {
-    if (!el.checkVisibility(visibility)) return false;
-    let {left, right, top, bottom} = rect;
-    if (right + scrollX <= 0 || bottom + scrollY <= 0) return false;
+  // Scrollable content is reachable. Clipped content is not.
+  function paintBounds(el) {
+    if (!el.checkVisibility(visibility)) return null;
+    let left = -scrollX, top = -scrollY, right = Infinity, bottom = Infinity;
     for (let p = el; p; p = p.parentElement) {
       const css = getComputedStyle(p);
       const clipX = css.overflowX === 'hidden' || css.overflowX === 'clip';
@@ -23,55 +21,95 @@
         bottom = Math.min(bottom, box.top + p.clientTop + p.clientHeight);
       }
     }
-    return right > left && bottom > top;
+    return right > left && bottom > top ? {left, right, top, bottom} : null;
   }
-  // innerText includes every option in a closed select. Read rendered text
-  // nodes so a choice, a hidden answer or a typed value cannot be the result.
-  function visibleText() {
-    if (!document.body) return '';
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  function intersects(box, bounds) {
+    return bounds && box.width > 0 && box.height > 0 && box.right > bounds.left &&
+      box.bottom > bounds.top && box.left < bounds.right && box.top < bounds.bottom;
+  }
+
+  // Most nodes fit in a single range. Split only partially clipped ranges
+  // so the visible prefix cannot expose an answer hidden in the suffix.
+  function fragment(node, range, box, bounds, start, end) {
+    if (!intersects(box, bounds)) return '';
+    if (box.left >= bounds.left && box.right <= bounds.right &&
+        box.top >= bounds.top && box.bottom <= bounds.bottom) return node.data.slice(start, end);
+    if (end - start <= 1) {
+      const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+      return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom
+        ? node.data.slice(start, end) : '';
+    }
+    const mid = Math.floor((start + end) / 2);
+    range.setStart(node, start);
+    range.setEnd(node, mid);
+    const a = fragment(node, range, range.getBoundingClientRect(), bounds, start, mid);
+    range.setStart(node, mid);
+    range.setEnd(node, end);
+    return a + fragment(node, range, range.getBoundingClientRect(), bounds, mid, end);
+  }
+
+  function visibleText(root, limit, editing = false) {
+    if (!root) return {text: ''};
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let result = '', previous, previousBlock, node;
-    while ((node = walker.nextNode()) && result.length < 64000) {
+    while (result.length <= limit && (node = walker.nextNode())) {
       const el = node.parentElement;
-      if (!el || el.isContentEditable || el.closest('script,style,template,noscript,select,textarea')) continue;
+      if (!el || (!editing && el.isContentEditable) || el.closest('script,style,template,noscript,select,textarea')) continue;
       range.selectNodeContents(node);
       const box = range.getBoundingClientRect();
-      if (!rendered(el, box)) continue;
+      const text = fragment(node, range, box, paintBounds(el), 0, node.length);
+      if (!text) continue;
       let block = el;
       while (block.parentElement && getComputedStyle(block).display === 'inline') block = block.parentElement;
       if (previous && (block !== previousBlock || box.top >= previous.bottom || box.bottom <= previous.top)) result += '\n';
       else if (previous && box.left > previous.right + 2) result += ' ';
       const pre = getComputedStyle(el).whiteSpace.startsWith('pre');
-      result += pre ? node.data : node.data.replace(/\s+/g, ' ');
+      result += pre ? text : text.replace(/\s+/g, ' ');
       previous = box;
       previousBlock = block;
     }
-    return result.slice(0, 64000).split('\n').map(s => s.trim()).join('\n').trim();
+    return {
+      text: result.slice(0, limit).split('\n').map(s => s.trim()).join('\n').trim(),
+      text_truncated: result.length > limit
+    };
+  }
+
+  function available(option) {
+    if (!option || option.matches(':disabled')) return false;
+    for (let p = option; p && p.localName !== 'select'; p = p.parentElement) {
+      const css = getComputedStyle(p);
+      if (p.hidden || css.display === 'none' || css.visibility !== 'visible') return false;
+    }
+    return true;
+  }
+  function options(el) {
+    return [...(el.options || [])].filter(available).slice(0, 24);
   }
   const fields = [...document.querySelectorAll(
     'button,input,textarea,select,a[href],summary,[contenteditable]:not([contenteditable=false i]),[role=button],[role=radio],[role=checkbox],[role=tab],[tabindex="0"]'
   )].filter(el => {
     if (el.matches('input[type="hidden"],input[type="file"],input[type="password"]')) return false;
-    return rendered(el, el.getBoundingClientRect());
+    return intersects(el.getBoundingClientRect(), paintBounds(el));
   }).slice(0, 80);
   function describe(el, index) {
     const label = el.getAttribute('aria-label') ||
-      [...(el.labels || [])].filter(l => l.checkVisibility(visibility)).map(l => l.innerText).join(' ') ||
-      (el.isContentEditable || el.matches('select') ? '' : el.innerText) || el.placeholder || el.title || '';
+      [...(el.labels || [])].map(l => visibleText(l, 120).text).join(' ') ||
+      (el.isContentEditable || el.matches('select') ? '' : visibleText(el, 120).text) || el.placeholder || el.title || '';
     const kind = el.isContentEditable ? 'editable' : el.getAttribute('role') || el.type || el.localName;
     return {
       id: index + 1, kind: String(kind).slice(0, 40), label: label.trim().slice(0, 120),
-      value: (el.isContentEditable ? el.innerText : el.matches('select') ? el.selectedOptions[0]?.label || '' :
+      value: (el.isContentEditable ? visibleText(el, 128, true).text : el.matches('select') ?
+        (available(el.selectedOptions[0]) ? el.selectedOptions[0].label : '') :
         el.matches('input:not([type=checkbox],[type=radio]),textarea') ? el.value : '').slice(0, 128),
       disabled: el.matches(':disabled,[aria-disabled="true"]'),
       checked: el.matches('input[type=checkbox],input[type=radio]') ? el.checked : undefined,
-      options: el.options ? [...el.options].filter(o => !o.hidden).slice(0, 24).map(o => o.label.slice(0, 60)) : undefined
+      options: el.options ? options(el).map(o => o.label.slice(0, 60)) : undefined
     };
   }
   if (!action) {
     return {
-      text: visibleText(),
+      ...visibleText(document.body, 64000),
       controls: fields.map(describe), width: innerWidth, height: innerHeight, scroll: Math.round(scrollY)
     };
   }
@@ -91,8 +129,8 @@
   // exposed form value and emit the same input/change events as a selection.
   const picker = action.op === 'fill' && el.matches('input:is([type=date],[type=datetime-local],[type=time],[type=month],[type=week],[type=range],[type=color])');
   if (picker || action.op === 'select') {
-    const option = [...(el.options || [])].find(o => o.label.trim() === action.text);
-    if (!picker && (!option || option.hidden || option.matches(':disabled'))) return {problem: 'Option is unavailable'};
+    const option = options(el).find(o => o.label.trim() === action.text);
+    if (!picker && !option) return {problem: 'Option is unavailable'};
     const value = picker ? action.text : option.value;
     if (picker) {
       const copy = el.cloneNode();
@@ -102,7 +140,8 @@
         return {problem: 'Invalid value for this field'};
     }
     el.focus();
-    el.value = value;
+    if (picker) el.value = value;
+    else el.selectedIndex = option.index;
     for (const type of ['input','change']) el.dispatchEvent(new Event(type, {bubbles:true}));
     return {handled:true};
   }

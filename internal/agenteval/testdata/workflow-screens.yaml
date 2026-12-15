@@ -77,11 +77,11 @@ organize-task-status-undo:
   - *tasks
   - "Repair folding table\nStatus Open\nWorkshop"
 organize-bookshelf-unread-toggle:
-  - "The Salt Orchard\nNell Arden · Unread"
-  - &shelf "The Salt Orchard\nNell Arden · Unread\nSignals in Amber\nPiotr Vale · Unread"
+  - "The Salt Orchard\nUnread\nNell Arden"
+  - &shelf "The Salt Orchard\nUnread\nNell Arden\nSignals in Amber\nUnread\nPiotr Vale"
   - *shelf
-  - "The Salt Orchard\nNell Arden · Read\nSignals in Amber\nPiotr Vale · Unread"
-  - "Signals in Amber\nPiotr Vale · Unread"
+  - "The Salt Orchard\nRead\nNell Arden\nSignals in Amber\nUnread\nPiotr Vale"
+  - "Signals in Amber\nUnread\nPiotr Vale"
 organize-board-games-sort:
   - "Orchard Rivals\n2 players · Strategy"
   - &games "Lighthouse Relay\n5 players · Party\nOrchard Rivals\n2 players · Strategy"
@@ -89,11 +89,11 @@ organize-board-games-sort:
   - "Orchard Rivals\n2 players · Strategy\nLighthouse Relay\n5 players · Party"
   - "Lighthouse Relay\n5 players · Party"
 organize-supplies-quantity-undo:
-  - "AA rechargeable batteries\nUtility closet · Power · 4"
-  - &supplies "AA rechargeable batteries\nUtility closet · Power · 4\nGarden twine spools\nPotting bench · Garden · 2"
-  - "AA rechargeable batteries\nUtility closet · Power · 3\nGarden twine spools\nPotting bench · Garden · 2"
+  - "AA rechargeable batteries\nQuantity 4\nUtility closet · Power"
+  - &supplies "AA rechargeable batteries\nQuantity 4\nUtility closet · Power\nGarden twine spools\nQuantity 2\nPotting bench · Garden"
+  - "AA rechargeable batteries\nQuantity 3\nUtility closet · Power\nGarden twine spools\nQuantity 2\nPotting bench · Garden"
   - *supplies
-  - "Garden twine spools\nPotting bench · Garden · 2"
+  - "Garden twine spools\nQuantity 2\nPotting bench · Garden"
 organize-workshop-board-move:
   - "Tune the band saw\nStatus Backlog\nMill Room"
   - "Tune the band saw\nStatus Backlog\nMill Room\nPaint shelf brackets\nStatus Backlog\nFinishing"

@@ -280,16 +280,19 @@ func TestBrowserHidesClippedAndEditableAnswers(t *testing.T) {
  <div contenteditable aria-label="Guess one">Guess</div>
  <div contenteditable="plaintext-only" aria-label="Guess two">Guess</div>
  <div contenteditable="true" aria-label="Guess three"><span>Solved</span></div>
- <p>Ready</p>
+ <div style="white-space:pre;overflow:hidden;width:7ch;font-family:monospace">Ready                Solved</div>
  <div style="height:20px;overflow:auto"><div style="margin-top:50px">Reachable</div></div>
- <button onclick="this.textContent='Solved'">Check</button>`
+ <button style="white-space:pre;overflow:hidden;width:12ch;font-family:monospace" onclick="this.textContent='Solved'">Check                Secret</button>`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
 	c := Case{Workflow: []Step{{Goal: "Solve", MaxActions: 3, See: []string{"Solved"}}}}
 	p := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
 		require.NotContains(t, in.Screen.Text, "Solved")
 		require.NotContains(t, in.Screen.Text, "Invisible")
 		require.Contains(t, in.Screen.Text, "Reachable")
+		require.Contains(t, in.Screen.Text, "Ready")
+		require.NotContains(t, in.Screen.Text, "Secret")
 		require.Len(t, in.Screen.Controls, 4)
+		require.Equal(t, "Check", in.Screen.Controls[3].Label)
 		for i := range 3 {
 			require.Equal(t, "editable", in.Screen.Controls[i].Kind)
 		}
@@ -327,4 +330,89 @@ func TestBrowserCaptureFailureInvalidatesEvidence(t *testing.T) {
 	for _, name := range []string{"runtime_errors", "renders_content", "phone_layout", "dark_mode_renders", "workflow"} {
 		require.Equal(t, statusSkip, checkByName(t, r.Checks, name).Status)
 	}
+}
+
+func TestBrowserRejectsHiddenOptions(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<select aria-label="Color" onchange="document.querySelector('p').innerText=this.selectedOptions[0].label">
+	  <option selected hidden>Hidden</option>
+	  <option style="display:none" value="ok">CSS</option>
+	  <optgroup hidden><option>Hidden group</option></optgroup>
+	  <optgroup style="visibility:hidden"><option>Invisible</option></optgroup>
+	  <optgroup disabled><option>Disabled</option></optgroup>
+	  <option value="ok">Green</option>
+	</select><p>Pick a color</p>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	choices := []string{"Hidden", "CSS", "Hidden group", "Invisible", "Disabled", "Green"}
+	c := Case{Workflow: []Step{{Goal: "Choose a color", MaxActions: len(choices), See: []string{"Green"}}}}
+	p := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+		require.Equal(t, "Pick a color", in.Screen.Text)
+		require.Len(t, in.Screen.Controls, 1)
+		require.Empty(t, in.Screen.Controls[0].Value)
+		require.Equal(t, []string{"Green"}, in.Screen.Controls[0].Options)
+		return plan{Actions: []action{{Op: "select", ID: 1, Text: choices[len(in.History)]}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, p)
+	require.True(t, j.Passed, "%+v", j)
+	require.Len(t, j.Attempts, len(choices))
+	for _, a := range j.Attempts[:len(choices)-1] {
+		require.Contains(t, a.Problem, "unavailable")
+	}
+}
+
+func TestBrowserCannotProveDeletionFromTruncatedText(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<button onclick="document.querySelector('p').textContent='Item '.repeat(14000)">Remove</button>
+	<p>List</p><div>Entry to remove</div>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Remove the entry", MaxActions: 1, Absent: []string{"Entry to remove"}}}}
+	p := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, p)
+	require.False(t, j.Passed)
+	require.Zero(t, j.Completed)
+	require.Empty(t, j.Failure)
+	require.Len(t, j.Attempts, 1)
+	require.Contains(t, j.Error, "truncated")
+	require.Equal(t, statusSkip, j.check().Status)
+}
+
+func TestBrowserRejectsDelayedNavigation(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><button onclick="this.innerText='Saved';setTimeout(()=>location.href='/empty',750)">Save</button>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved"}}}}
+	p := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, p)
+	require.False(t, j.Passed)
+	require.Empty(t, j.Error)
+	require.Equal(t, 1, j.Completed)
+	require.Contains(t, j.Failure, "left the exported app")
+}
+
+func TestBrowserChecksPaintedAnimation(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><style>
+	  @keyframes appear {from{opacity:0;transform:scale(.94)} to{opacity:1;transform:none}}
+	  p{animation:appear .28s ease-out}
+	</style><body>
+	<button onclick="document.querySelector('p').hidden=false">Finish</button>
+	<p hidden>Solved</p>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Finish", MaxActions: 1, See: []string{"Solved"}}}}
+	p := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, p)
+	require.True(t, j.Passed, "%+v", j)
+	require.Contains(t, j.Attempts[0].Text, "Solved")
 }

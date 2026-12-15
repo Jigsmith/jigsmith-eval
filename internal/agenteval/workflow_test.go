@@ -102,6 +102,9 @@ func TestWorkflowRequiresBrowser(t *testing.T) {
 }
 
 func TestPlayerAcceptsOnlyBoundedPlans(t *testing.T) {
+	p, err := parsePlan(`{"actions":[{"op":"wait"}],"blocked":" "}`)
+	require.NoError(t, err)
+	require.Empty(t, p.Blocked)
 	for _, reply := range []string{
 		`{"actions":[{"op":"fill","id":1,"text":"pear"},{"op":"click","id":2},{"op":"select","id":4,"text":"blue"}]}`,
 		`{"actions":[{"op":"click","x":0,"y":120},{"op":"drag","x":5,"y":0,"end_x":50,"end_y":100},{"op":"press","text":"Enter"},{"op":"scroll","y":-100},{"op":"wait"}]}`,
@@ -153,6 +156,46 @@ func (app *exampleApp) act(a action, _ screen) (string, error) {
 	p := app.problem
 	app.problem = ""
 	return p, nil
+}
+
+func TestPlayerRetriesOnlyMalformedReplies(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second error
+		calls         int
+	}{
+		{"recovered", errMalformedPlan, nil, 2},
+		{"malformed twice", errMalformedPlan, errMalformedPlan, 2},
+		{"provider unavailable", errors.New("offline"), nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &Journey{}
+			app := &exampleApp{states: []string{"Empty", "Saved"}}
+			p := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+				require.Equal(t, 1, in.Remaining)
+				require.Equal(t, "Empty", in.Screen.Text)
+				require.Empty(t, app.actions)
+				if j.Calls == 0 {
+					require.Empty(t, in.Reminder)
+					return plan{}, 0.01, tc.first
+				}
+				require.Contains(t, in.Reminder, "JSON")
+				return plan{Actions: []action{{Op: "click", ID: 1}}}, 0.01, tc.second
+			})
+			c := Case{Workflow: []Step{{Goal: "Save", See: []string{"Saved"}, MaxActions: 1}}}
+			err := j.walk(t.Context(), app, p, c, t.TempDir())
+			require.Equal(t, tc.calls, j.Calls)
+			require.InDelta(t, float64(tc.calls)*0.01, j.CostUSD, 1e-8)
+			if tc.name == "recovered" {
+				require.NoError(t, err)
+				require.Len(t, app.actions, 1)
+				require.Equal(t, 1, j.Completed)
+			} else {
+				require.Error(t, err)
+				require.Empty(t, app.actions)
+			}
+		})
+	}
 }
 
 func TestWalkChecksEachActionAndKeepsAssertionsPrivate(t *testing.T) {
@@ -264,11 +307,38 @@ func TestWorkflowLibrary(t *testing.T) {
 	}
 }
 
+func TestWorkflowRejectsChangingTheWrongRecord(t *testing.T) {
+	s, err := LoadSuite("../../evals/workflows/suite.yaml")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		id    string
+		step  int
+		wrong string
+	}{
+		{"task-status-undo", 3, "Restock honey jars\nStatus Open\nMarket\nRepair folding table\nStatus Done\nWorkshop"},
+		{"task-status-undo", 3, "Restock honey jars\nStatus Done\nMarket\nRepair folding table\nStatus Done\nWorkshop"},
+		{"task-status-undo", 4, "Restock honey jars\nStatus Done\nMarket\nRepair folding table\nStatus Open\nWorkshop"},
+		{"workshop-board-move", 3, "Tune the band saw\nStatus Backlog\nMill Room\nPaint shelf brackets\nStatus Active\nFinishing"},
+		{"workshop-board-move", 4, "Paint shelf brackets\nStatus Active\nFinishing\nTune the band saw\nStatus Finished\nMill Room"},
+		{"tool-loans-return", 4, "Tile nippers\nStatus Lent\nMarisol Quintero\nDigital caliper\nStatus Returned\nDevon Ashby"},
+		{"bookshelf-unread-toggle", 4, "The Salt Orchard\nUnread\nNell Arden\nSignals in Amber\nRead\nPiotr Vale"},
+		{"supplies-quantity-undo", 3, "AA rechargeable batteries\nQuantity 4\nUtility closet\nGarden twine spools\nQuantity 3"},
+	} {
+		t.Run(fmt.Sprintf("%s/step%d", tc.id, tc.step), func(t *testing.T) {
+			suite := *s
+			require.NoError(t, suite.Filter(nil, []string{"organize-" + tc.id}))
+			step := suite.Cases[0].Workflow[tc.step-1]
+			require.NotEmpty(t, step.unmet(tc.wrong))
+		})
+	}
+}
+
 func TestMatrixVerifierChecksSignsAndOrder(t *testing.T) {
 	s, err := LoadSuite("../../evals/workflows/suite.yaml")
 	require.NoError(t, err)
 	require.NoError(t, s.Filter(nil, []string{"math-matrix-inverse"}))
 	steps := s.Cases[0].Workflow
+	require.Empty(t, steps[0].unmet("Determinant\ndet = ad − bc\n10.00\n(5)(4) − (2)(5) = 10\nInverse\n0.40\n-0.20\n-0.50\n0.50"))
 	require.Empty(t, steps[0].unmet("det(A) = 10\nInverse: [[0.40, -0.20], [-0.50, +0.50]]"))
 	require.Empty(t, steps[1].unmet("Determinant 14\n0.29 −0.14 / −0.21 0.36"))
 	for _, tc := range []struct {
@@ -279,6 +349,7 @@ func TestMatrixVerifierChecksSignsAndOrder(t *testing.T) {
 		{0, "Determinant 10\n0.40 −0.20 / −0.50"},
 		{0, "Determinant 10\n−0.40 −0.20 / −0.50 0.50"},
 		{0, "Determinant −10\n0.40 −0.20 / −0.50 0.50"},
+		{0, "Determinant 10.4\n0.40 −0.20 / −0.50 0.50"},
 		{0, "Determinant 10\n0.40 −0.50 / −0.20 0.50"},
 		{1, "Determinant 14\n0.29 −0.21 / −0.14 0.36"},
 		{1, "Determinant 14\n0.29 −0.14 / −0.21 −0.36"},

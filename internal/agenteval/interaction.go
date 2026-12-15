@@ -75,6 +75,9 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	if err == nil && len(result.Attempts) > 0 {
 		settle, stop := context.WithTimeout(timed, 15*time.Second)
 		err = advance(settle, 1000)
+		if err == nil {
+			err = session.checkLocation(settle)
+		}
 		stop()
 		if err != nil {
 			err = fmt.Errorf("settle after last action: %w", err)
@@ -135,6 +138,17 @@ func advance(ctx context.Context, ms float64) error {
 	return errors.New("browser clock stopped")
 }
 
+func (b browserSession) checkLocation(ctx context.Context) error {
+	loc, err := chromedp.Run(ctx, chromedp.Evaluate[string]("location.origin + location.pathname"))
+	if err != nil {
+		return err
+	}
+	if loc != b.url {
+		return errLeftApp
+	}
+	return nil
+}
+
 func (b browserSession) capture(index int) (screen, string, error) {
 	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
 	defer cancel()
@@ -144,20 +158,21 @@ func (b browserSession) capture(index int) (screen, string, error) {
 		}
 	}
 	// Never send an unrelated destination to the player.
-	loc, err := chromedp.Run(ctx, chromedp.Evaluate[string]("location.origin + location.pathname"))
-	if err != nil {
+	if err := b.checkLocation(ctx); err != nil {
 		return screen{}, "", fmt.Errorf("read location after action %d: %w", index, err)
 	}
-	if loc != b.url {
-		return screen{}, "", errLeftApp
+	// Capture forces a paint. An animated result can still have opacity
+	// zero until Chromium composites the frame containing the change.
+	png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	if err != nil {
+		return screen{}, "", fmt.Errorf("screenshot after action %d: %w", index, err)
+	}
+	if err := b.checkLocation(ctx); err != nil {
+		return screen{}, "", fmt.Errorf("location after screenshot %d: %w", index, err)
 	}
 	view, err := chromedp.Run(ctx, chromedp.Evaluate[screen](controlsJS+"(null)"))
 	if err != nil {
 		return screen{}, "", fmt.Errorf("read screen after action %d: %w", index, err)
-	}
-	png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
-	if err != nil {
-		return screen{}, "", fmt.Errorf("screenshot after action %d: %w", index, err)
 	}
 	name := fmt.Sprintf("interaction-%03d.png", index)
 	return view, name, os.WriteFile(filepath.Join(b.dir, name), png, 0600)

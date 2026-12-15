@@ -3,6 +3,7 @@ package agenteval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -42,6 +43,20 @@ type app interface {
 	act(action, screen) (string, error)
 }
 
+// A malformed reply hasn't changed the page or consumed a user action.
+// Retry it once with the same observation and account for both Pi calls.
+func (j *Journey) requestPlan(ctx context.Context, player navigator, in observation, shot string) (plan, error) {
+	for {
+		batch, cost, err := player.next(ctx, in, shot)
+		j.Calls++
+		j.CostUSD += cost
+		if !errors.Is(err, errMalformedPlan) || in.Reminder != "" || ctx.Err() != nil {
+			return batch, err
+		}
+		in.Reminder = `Return only JSON with 1 to 5 actions, or {"blocked":"reason"} if no further action is possible.`
+	}
+}
+
 // Check after each action, even for a batch. A successful assertion ends
 // the step immediately. No further planned actions can undo it.
 func (j *Journey) walk(ctx context.Context, app app, player navigator, c Case, dir string) error {
@@ -50,6 +65,9 @@ func (j *Journey) walk(ctx context.Context, app app, player navigator, c Case, d
 		return err
 	}
 	j.Initial = file
+	if view.TextTruncated {
+		return fmt.Errorf("initial screen text truncated, cannot verify workflow")
+	}
 	for index, step := range c.Workflow {
 		interacted := false
 		remaining := step.MaxActions
@@ -64,11 +82,8 @@ func (j *Journey) walk(ctx context.Context, app app, player navigator, c Case, d
 			batch := plan{Actions: []action{{Op: "reload"}}}
 			if !step.Reload {
 				history := j.Attempts[max(0, len(j.Attempts)-8):]
-				in := observation{c.Prompt, c.Followups, step.Goal, remaining, view, history}
-				var cost float64
-				batch, cost, err = player.next(ctx, in, filepath.Join(dir, file))
-				j.Calls++
-				j.CostUSD += cost
+				in := observation{Request: c.Prompt, Followups: c.Followups, Goal: step.Goal, Remaining: remaining, Screen: view, History: history}
+				batch, err = j.requestPlan(ctx, player, in, filepath.Join(dir, file))
 				if err != nil {
 					return fmt.Errorf("player: %w", err)
 				}
@@ -101,6 +116,10 @@ func (j *Journey) walk(ctx context.Context, app app, player navigator, c Case, d
 				}
 				entry.Text = clip(view.Text, 1000)
 				entry.Shot = file
+				if view.TextTruncated {
+					j.Attempts = append(j.Attempts, entry)
+					return fmt.Errorf("step %d screen text truncated, cannot verify workflow", index+1)
+				}
 				entry.Unchanged = reflect.DeepEqual(previous, view)
 				if !step.Reload && (entry.Unchanged || entry.Problem != "") {
 					j.Ineffective++

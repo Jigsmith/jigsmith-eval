@@ -106,6 +106,9 @@ Put the following in `cases/books.yaml`.
   For filtering and deletion, check a surviving item as well as the removed
   item. For a validation error, follow up by correcting the input and
   completing the task. Specify the initial ordering for a sorting task.
+  For multi-item lists, check the status immediately beside each title.
+  Assert that the other item keeps its previous state. A broad expression
+  between a title and its status can match the next row by mistake.
 - A goal whose expectations already hold before any input fails. This can
   reveal an ambiguous test or a static mockup. A blank page cannot pass a
   negative assertion. A wait alone cannot complete a goal. A reload is a
@@ -115,6 +118,8 @@ Put the following in `cases/books.yaml`.
   up to five actions. The harness checks after every action and stops the
   batch as soon as the goal succeeds or a control becomes unavailable.
   This means a goal should have a single unambiguous stopping point.
+  The player gets one retry for a malformed reply, with the same screen
+  and action budget. The report includes the cost of both calls.
 - For new cases in the shipped suite, add one representative visible state
   per step in [the verifier fixtures](../internal/agenteval/testdata/workflow-screens.yaml).
   `TestWorkflowLibrary` checks that each state passes its expressions and that
@@ -144,10 +149,12 @@ messages before closing the tab. Errors later than this window can still go
 undetected. The workflow has a separate ten-minute wall-clock limit.
 
 The verifier uses rendered DOM text, including scrollable content. It
-excludes hidden fields, text fully clipped by an ancestor, chooser options
-and editable text. Results drawn only
-on a canvas or inside an image need a visible text readout for deterministic
-checking. A matching string alone cannot prove every behavior, layout,
+excludes hidden fields, clipped text fragments, chooser options and
+editable text. Hidden and disabled native options cannot be selected.
+The verifier marks the evaluation incomplete if the screen text exceeds
+64,000 UTF-16 code units. The shorter text excerpt sent to the player has
+a separate 6,000-byte limit. Results drawn only on a canvas or inside an
+image need a visible text readout for deterministic checking. A matching string alone cannot prove every behavior, layout,
 animation, audio cue or accessibility property. Screenshots and the judge's
 reasons help distinguish a product issue from an ambiguous check or a player
 mistake. Browser checks run generated code and can make network requests.
@@ -182,5 +189,5 @@ has no eligible challengers, another generation starts from the guidance pool.
 When this happens in the last training round the holdout stays unused.
 Inspect the report or resume with more generations. Missing evaluation
 evidence, including an unsuccessful screenshot capture, invalidates the round.
-Start with a small set of calibrated tasks
-and reserve separate cases for validation.
+Start with a small set of calibrated tasks and reserve separate cases for
+validation.
