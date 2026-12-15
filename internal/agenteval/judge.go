@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -153,7 +154,7 @@ func (j *piJudge) Judge(ctx context.Context, in judgeInput) *Judgement {
 		// Retry a malformed workflow grade once. Never infer a missing score
 		// or carry partial scores into the next response.
 		out = &Judgement{Model: out.Model, CostUSD: out.CostUSD, Calls: out.Calls}
-		call.system += "\nYour previous grade was malformed. Return one valid JSON object with all five scores, requirements and summary."
+		call.system += "\nYour previous grade was malformed. Return one valid JSON object with all five scores, summary and one verdict for each requirement. Copy each requirement verbatim and give met as true or false."
 	}
 }
 
@@ -326,7 +327,15 @@ func parseScores(text string, requirements, dimensions []string, out *Judgement)
 		total += score
 	}
 	out.Overall = math.Round(float64(total-len(dimensions))/float64(4*len(dimensions))*1000) / 1000
-	_ = json.Unmarshal(raw["requirements"], &out.Requirements)
+	if len(requirements) > 0 && slices.Contains(dimensions, "interaction_quality") {
+		verdicts, err := workflowVerdicts(raw["requirements"], requirements)
+		if err != nil {
+			return err
+		}
+		out.Requirements = verdicts
+	} else {
+		_ = json.Unmarshal(raw["requirements"], &out.Requirements)
+	}
 	_ = json.Unmarshal(raw["summary"], &out.Summary)
 
 	out.RequirementsMet = -1
@@ -354,6 +363,33 @@ func parseScores(text string, requirements, dimensions []string, out *Judgement)
 		out.RequirementsMet = math.Round(float64(met)/float64(len(requirements))*1000) / 1000
 	}
 	return nil
+}
+
+// Missing evidence must not turn into a false verdict. Workflow judges
+// copy the requested requirements, but may return them in any order.
+func workflowVerdicts(data json.RawMessage, requirements []string) ([]RequirementVerdict, error) {
+	var rows []struct {
+		Requirement string `json:"requirement"`
+		Met         *bool  `json:"met"`
+		Reason      string `json:"reason"`
+	}
+	if json.Unmarshal(data, &rows) != nil || len(rows) != len(requirements) {
+		return nil, fmt.Errorf("expected %d valid requirement verdicts", len(requirements))
+	}
+	pending := make(map[string]int)
+	for _, want := range requirements {
+		pending[normalizeRequirement(want)]++
+	}
+	verdicts := make([]RequirementVerdict, 0, len(rows))
+	for _, row := range rows {
+		key := normalizeRequirement(row.Requirement)
+		if row.Met == nil || key == "" || pending[key] == 0 {
+			return nil, errors.New("expected one boolean verdict per requested requirement")
+		}
+		pending[key]--
+		verdicts = append(verdicts, RequirementVerdict{Requirement: row.Requirement, Met: *row.Met, Reason: row.Reason})
+	}
+	return verdicts, nil
 }
 
 func normalizeRequirement(s string) string {

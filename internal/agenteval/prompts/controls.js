@@ -2,42 +2,66 @@
 // script, selectors, local storage or hidden form fields.
 (action => {
   const visibility = {opacityProperty: true, visibilityProperty: true};
-  // Scrollable content is reachable. Clipped content is not.
+  // Track the region reachable by scrolling. A fixed element stops
+  // inheriting scroll offsets from its ancestors.
   function paintBounds(el) {
     if (!el.checkVisibility(visibility)) return null;
-    let left = -scrollX, top = -scrollY, right = Infinity, bottom = Infinity;
+    let left = -Infinity, top = -Infinity, right = Infinity, bottom = Infinity;
+    let up = 0, down = 0, back = 0, forward = 0;
+    const shapes = [];
     for (let p = el; p; p = p.parentElement) {
       const css = getComputedStyle(p);
+      const box = p.getBoundingClientRect();
       const clipX = css.overflowX === 'hidden' || css.overflowX === 'clip';
       const clipY = css.overflowY === 'hidden' || css.overflowY === 'clip';
-      if (!clipX && !clipY) continue;
-      const box = p.getBoundingClientRect();
       if (clipX) {
-        left = Math.max(left, box.left + p.clientLeft);
-        right = Math.min(right, box.left + p.clientLeft + p.clientWidth);
+        left = Math.max(left, box.left + p.clientLeft - back);
+        right = Math.min(right, box.left + p.clientLeft + p.clientWidth + forward);
       }
       if (clipY) {
-        top = Math.max(top, box.top + p.clientTop);
-        bottom = Math.min(bottom, box.top + p.clientTop + p.clientHeight);
+        top = Math.max(top, box.top + p.clientTop - up);
+        bottom = Math.min(bottom, box.top + p.clientTop + p.clientHeight + down);
       }
+      if (css.clipPath !== 'none' || css.clip !== 'auto') shapes.push(p);
+      if (p === document.scrollingElement || css.overflowX === 'auto' || css.overflowX === 'scroll') {
+        back += p.scrollLeft;
+        forward += Math.max(0, p.scrollWidth - p.clientWidth - p.scrollLeft);
+      }
+      if (p === document.scrollingElement || css.overflowY === 'auto' || css.overflowY === 'scroll') {
+        up += p.scrollTop;
+        down += Math.max(0, p.scrollHeight - p.clientHeight - p.scrollTop);
+      }
+      if (css.position === 'fixed') break;
     }
-    return right > left && bottom > top ? {left, right, top, bottom} : null;
+    left = Math.max(left, -back);
+    top = Math.max(top, -up);
+    right = Math.min(right, innerWidth + forward);
+    bottom = Math.min(bottom, innerHeight + down);
+    return right > left && bottom > top ? {left, right, top, bottom, shapes} : null;
   }
   function intersects(box, bounds) {
     return bounds && box.width > 0 && box.height > 0 && box.right > bounds.left &&
       box.bottom > bounds.top && box.left < bounds.right && box.top < bounds.bottom;
   }
 
+  // Hit-test individual glyphs for non-rectangular clips. Chromium
+  // applies both clip-path and legacy clip:rect() during hit testing.
+  function paintedCenter(box, bounds) {
+    const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+    if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return false;
+    if (!bounds.shapes.length) return true;
+    const hits = document.elementsFromPoint(x, y);
+    return bounds.shapes.every(p => hits.some(hit => p.contains(hit)));
+  }
+
   // Most nodes fit in a single range. Split only partially clipped ranges
   // so the visible prefix cannot expose an answer hidden in the suffix.
   function fragment(node, range, box, bounds, start, end) {
     if (!intersects(box, bounds)) return '';
-    if (box.left >= bounds.left && box.right <= bounds.right &&
+    if (!bounds.shapes.length && box.left >= bounds.left && box.right <= bounds.right &&
         box.top >= bounds.top && box.bottom <= bounds.bottom) return node.data.slice(start, end);
     if (end - start <= 1) {
-      const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
-      return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom
-        ? node.data.slice(start, end) : '';
+      return paintedCenter(box, bounds) ? node.data.slice(start, end) : '';
     }
     const mid = Math.floor((start + end) / 2);
     range.setStart(node, start);
@@ -90,7 +114,8 @@
     'button,input,textarea,select,a[href],summary,[contenteditable]:not([contenteditable=false i]),[role=button],[role=radio],[role=checkbox],[role=tab],[tabindex="0"]'
   )].filter(el => {
     if (el.matches('input[type="hidden"],input[type="file"],input[type="password"]')) return false;
-    return intersects(el.getBoundingClientRect(), paintBounds(el));
+    const box = el.getBoundingClientRect(), bounds = paintBounds(el);
+    return intersects(box, bounds) && (!bounds.shapes.length || paintedCenter(box, bounds));
   }).slice(0, 80);
   function describe(el, index) {
     const label = el.getAttribute('aria-label') ||
@@ -140,6 +165,7 @@
         return {problem: 'Invalid value for this field'};
     }
     el.focus();
+    if (picker ? el.value === value : el.selectedIndex === option.index) return {handled:true};
     if (picker) el.value = value;
     else el.selectedIndex = option.index;
     for (const type of ['input','change']) el.dispatchEvent(new Event(type, {bubbles:true}));

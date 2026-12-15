@@ -333,6 +333,37 @@ func TestWorkflowRejectsChangingTheWrongRecord(t *testing.T) {
 	}
 }
 
+func TestWorkflowVerifiesLabeledValues(t *testing.T) {
+	s, err := LoadSuite("../../evals/workflows/suite.yaml")
+	require.NoError(t, err)
+	cases := make(map[string][]Step)
+	for _, c := range s.Cases {
+		cases[c.ID] = c.Workflow
+	}
+	base := cases["math-base-convert"]
+	require.Empty(t, base[1].unmet("Binary: 0B111111111111\nOctal: 0o7777\nHexadecimal: 0xFFF"))
+	require.NotEmpty(t, base[1].unmet("Binary 1111111111111\nOctal 17777\nHex 1FFF"))
+	require.NotEmpty(t, base[0].unmet("Binary 11111101001\nOctal 7E9\nHex 3751"))
+	require.NotEmpty(t, base[2].unmet("Invalid decimal\nBinary 0b111111111111"))
+	stats := cases["math-csv-stats"]
+	require.Empty(t, stats[0].unmet("Rows 4 / Sum 80.00 / Mean 20 / Min 9 / Max 31"))
+	for _, wrong := range []string{
+		"Rows 4 / Sum 20 / Mean 80 / Min 9 / Max 31",
+		"Rows 4 / Sum 80 / Mean 20 / Min 31 / Max 9",
+		"Rows 4 / Sum 80.46 / Mean 20 / Min 9 / Max 31",
+		"Rows 4 / Sum 80 / Mean −20 / Min 9 / Max 31",
+	} {
+		require.NotEmpty(t, stats[0].unmet(wrong))
+	}
+	require.NotEmpty(t, stats[1].unmet("Rows 5 / Sum 121 / Mean 24.20 / Min 10 / Max 41"))
+	require.NotEmpty(t, cases["math-word-stats"][0].unmet("3 words\n10 sentences\n62 characters\nTop word copper"))
+	require.NotEmpty(t, cases["math-line-dedupe"][0].unmet("apple\nbanana\ndate\nfig\npear\n2 unique · 5 duplicates"))
+	wrong := "Venue booked · Open · 111 days before\nDemo ready · Done · 10 days before\nFinal invites · Open · 5 days after\n1 of 3 done"
+	for _, step := range cases["plan-event-milestones"][3:] {
+		require.NotEmpty(t, step.unmet(wrong))
+	}
+}
+
 func TestMatrixVerifierChecksSignsAndOrder(t *testing.T) {
 	s, err := LoadSuite("../../evals/workflows/suite.yaml")
 	require.NoError(t, err)

@@ -275,6 +275,11 @@ func TestBrowserHidesClippedAndEditableAnswers(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
 	const html = `<!doctype html><body>
+ <div style="position:fixed;top:110vh">Solved<button>Invisible</button></div>
+ <div style="position:fixed;left:115vw">Solved</div>
+ <div style="clip-path:inset(100%)">Solved<button>Invisible</button></div>
+ <div style="position:absolute;clip:rect(0 0 0 0)">Solved</div>
+ <div style="clip-path:inset(0 40% 0 0);font:14px monospace;white-space:pre;width:24ch">Shown           Solved</div>
  <div style="height:0;overflow:hidden"><p>Solved</p><button>Invisible</button></div>
  <div style="overflow:clip;width:20px"><div style="margin-left:30px">Solved</div></div>
  <div contenteditable aria-label="Guess one">Guess</div>
@@ -290,6 +295,7 @@ func TestBrowserHidesClippedAndEditableAnswers(t *testing.T) {
 		require.NotContains(t, in.Screen.Text, "Invisible")
 		require.Contains(t, in.Screen.Text, "Reachable")
 		require.Contains(t, in.Screen.Text, "Ready")
+		require.Contains(t, in.Screen.Text, "Shown")
 		require.NotContains(t, in.Screen.Text, "Secret")
 		require.Len(t, in.Screen.Controls, 4)
 		require.Equal(t, "Check", in.Screen.Controls[3].Label)
@@ -415,4 +421,31 @@ func TestBrowserChecksPaintedAnimation(t *testing.T) {
 	j := b.play(t.Context(), c, dir, p)
 	require.True(t, j.Passed, "%+v", j)
 	require.Contains(t, j.Attempts[0].Text, "Solved")
+}
+
+func TestBrowserUnchangedNativeFieldsDoNotEmitEvents(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<select><option>Only choice</option></select>
+	<input type="date" value="2030-03-14">
+	<p>Waiting</p>
+	<script>
+	for (const event of ["input","change"]) {
+		document.addEventListener(event, () => { document.querySelector("p").textContent = "Saved"; });
+	}
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 2, See: []string{"Saved"}}}}
+	p := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "select", ID: 1, Text: "Only choice"}, {Op: "fill", ID: 2, Text: "2030-03-14"}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, p)
+	require.Empty(t, j.Error)
+	require.False(t, j.Passed, "%+v", j)
+	require.Equal(t, 2, j.Ineffective)
+	for _, a := range j.Attempts {
+		require.Empty(t, a.Problem)
+		require.Equal(t, "Waiting", a.Text)
+	}
 }

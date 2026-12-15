@@ -179,9 +179,9 @@ plan-seating-plan:
   - *tables
 plan-event-milestones:
   - "Product Launch · 2031-09-20"
-  - "Venue booked · 111 days before"
-  - "Venue booked · 111 days before\nDemo ready · 10 days before\nFinal invites · 5 days after"
-  - &tasksdone "Venue booked · 111 days before\nDemo ready · 10 days before\nFinal invites · 5 days after\n1 of 3 done"
+  - "Venue booked · Open · 111 days before"
+  - "Venue booked · Open · 111 days before\nDemo ready · Open · 10 days before\nFinal invites · Open · 5 days after"
+  - &tasksdone "Venue booked · Done · 111 days before\nDemo ready · Open · 10 days before\nFinal invites · Open · 5 days after\n1 of 3 done"
   - *tasksdone
 plan-trip-registration-wizard:
   - "Please enter a valid email address"

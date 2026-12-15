@@ -119,7 +119,7 @@
 
 - id: math-csv-stats
   prompt: |
-    Build a CSV column statistics tool. I paste CSV text with a header row and choose a numeric column by its header name. Show the row count, sum, average, minimum, and maximum for that column in a clearly labelled summary, updating when the pasted data changes.
+    Build a CSV column statistics tool. I paste CSV text with a header row and choose a numeric column by its header name. Show the row count, sum, average, minimum, and maximum for that column in a clearly labelled summary, updating when the pasted data changes. Put each label immediately before its value.
   requirements:
     - Accepts pasted CSV text with a header row.
     - Lets me choose a numeric column by header name.
@@ -129,26 +129,27 @@
   workflow:
     - goal: Paste a CSV with header item,score and rows alpha,17; bravo,23; charlie,9; delta,31, then summarise the score column.
       see:
-        - '(?i)(?:(?:row\s*count|count|rows)[\s\S]{0,24}\b4\b|\b4\b[\s\S]{0,24}(?:rows|row\s*count))'
-        - '(?i)(?:(?:sum|total)[\s\S]{0,24}\b80(?:\.0+)?\b|\b80(?:\.0+)?\b[\s\S]{0,24}(?:sum|total))'
-        - '(?i)(?:(?:average|mean)[\s\S]{0,24}\b20(?:\.0+)?\b|\b20(?:\.0+)?\b[\s\S]{0,24}(?:average|mean))'
-        - '(?i)(?:(?:min(?:imum)?)[\s\S]{0,24}\b9(?:\.0+)?\b|\b9(?:\.0+)?\b[\s\S]{0,24}min(?:imum)?)'
-        - '(?i)(?:(?:max(?:imum)?)[\s\S]{0,24}\b31(?:\.0+)?\b|\b31(?:\.0+)?\b[\s\S]{0,24}max(?:imum)?)'
+        - '(?i)\b(?:row\s*count|count|rows)\b[\s:=|·]+4(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:sum|total)\b[\s:=|·]+80(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:average|mean|avg)\b[\s:=|·]+20(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:min(?:imum)?)\b[\s:=|·]+9(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:max(?:imum)?)\b[\s:=|·]+31(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
       max_actions: 12
     - goal: Add a row echo,41 to the CSV and update the score summary.
       see:
-        - '(?i)(?:(?:row\s*count|count|rows)[\s\S]{0,24}\b5\b|\b5\b[\s\S]{0,24}(?:rows|row\s*count))'
-        - '(?i)(?:(?:sum|total)[\s\S]{0,24}\b121(?:\.0+)?\b|\b121(?:\.0+)?\b[\s\S]{0,24}(?:sum|total))'
-        - '(?i)(?:(?:average|mean)[\s\S]{0,24}\b24\.2(?:0+)?\b|\b24\.2(?:0+)?\b[\s\S]{0,24}(?:average|mean))'
-        - '(?i)(?:(?:max(?:imum)?)[\s\S]{0,24}\b41(?:\.0+)?\b|\b41(?:\.0+)?\b[\s\S]{0,24}max(?:imum)?)'
+        - '(?i)\b(?:row\s*count|count|rows)\b[\s:=|·]+5(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:sum|total)\b[\s:=|·]+121(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:average|mean|avg)\b[\s:=|·]+24\.20*(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:min(?:imum)?)\b[\s:=|·]+9(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:max(?:imum)?)\b[\s:=|·]+41(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
       absent:
-        - '(?i)(?:(?:sum|total)[\s\S]{0,24}\b80(?:\.0+)?\b|\b80(?:\.0+)?\b[\s\S]{0,24}(?:sum|total))'
+        - '(?i)\b(?:sum|total)\b[\s:=|·]+80(?:\.0+)?(?:$|[^\w.,]|[.,](?:\s|$))'
 
 - id: math-line-dedupe
   prompt: |
-    Build a line list cleaner. I paste lines into a text box and click a Clean button. Show the sorted unique lines as a read-only list with blank lines and duplicates removed, and show how many unique lines are kept.
+    Build a line list cleaner. I paste lines into a text box and click a Clean button. Show the sorted unique lines as a read-only list with blank lines and duplicates removed, and show how many unique lines are kept, using a count like 7 unique.
   followups:
-    - Also show how many duplicate lines were removed.
+    - Also show how many duplicate lines were removed, using a count like 3 duplicates.
   requirements:
     - Removes blank lines and duplicate lines.
     - Sorts the remaining lines alphabetically.
@@ -158,20 +159,21 @@
   workflow:
     - goal: 'Paste these lines: pear, a blank line, apple, pear, fig, banana, apple, another blank line, and date. Then click Clean.'
       see:
-        - '(?s)apple[\s\S]{0,30}banana[\s\S]{0,30}date[\s\S]{0,30}fig[\s\S]{0,30}pear'
-        - '(?i)(?:(?:unique|kept)[\s\S]{0,24}\b5\b|\b5\b[\s\S]{0,24}(?:unique|kept))'
+        - '(?i)\bapple[\s,·|]+banana[\s,·|]+date[\s,·|]+fig[\s,·|]+pear\b'
+        - '(?i)\b5\s+unique\b'
+        - '(?i)\b2\s+duplicates?\b'
       max_actions: 12
     - goal: Add cherry and another fig to the pasted list, then click Clean again.
       see:
-        - '(?s)apple[\s\S]{0,30}banana[\s\S]{0,30}cherry[\s\S]{0,30}date[\s\S]{0,30}fig[\s\S]{0,30}pear'
-        - '(?i)(?:(?:unique|kept)[\s\S]{0,24}\b6\b|\b6\b[\s\S]{0,24}(?:unique|kept))'
-        - '(?i)(?:duplicat\w*[\s\S]{0,24}\b3\b|\b3\b[\s\S]{0,24}duplicat)'
+        - '(?i)\bapple[\s,·|]+banana[\s,·|]+cherry[\s,·|]+date[\s,·|]+fig[\s,·|]+pear\b'
+        - '(?i)\b6\s+unique\b'
+        - '(?i)\b3\s+duplicates?\b'
       absent:
-        - '(?i)(?:(?:unique|kept)[\s\S]{0,24}\b5\b|\b5\b[\s\S]{0,24}(?:unique|kept))'
+        - '(?i)\b5\s+unique\b'
 
 - id: math-word-stats
   prompt: |
-    Build a text statistics tool. When I paste text, show the number of words, the number of sentences, the number of characters excluding spaces, and the most frequent word ignoring case. Update the statistics as the text changes.
+    Build a text statistics tool. When I paste text, show the number of words, the number of sentences, the number of characters excluding spaces, and the most frequent word ignoring case. For each count, put the number first, followed by words, sentences or characters. Update the statistics as the text changes.
   requirements:
     - Counts words, sentences, and characters excluding spaces.
     - Shows the most frequent word ignoring case.
@@ -180,24 +182,23 @@
   workflow:
     - goal: 'Paste this text: Copper lanterns glow. Copper lanterns hum softly. Copper harbor sleeps.'
       see:
-        - '(?i)(?:(?:word\s*count|words?)[\s\S]{0,24}\b10\b|\b10\b[\s\S]{0,24}(?:words?|word\s*count))'
-        - '(?i)(?:sentences?[\s\S]{0,24}\b3\b|\b3\b[\s\S]{0,24}sentences?)'
-        - '(?i)(?:(?:characters?|chars?)[\s\S]{0,30}\b62\b|\b62\b[\s\S]{0,30}(?:characters?|chars?))'
-        - '(?i)(?:(?:most\s+frequent|top\s+word|frequent\s+word)[\s\S]{0,30}\bcopper\b|\bcopper\b[\s\S]{0,30}(?:most\s+frequent|top\s+word|frequent\s+word))'
+        - '(?i)\b10\s+words\b'
+        - '(?i)\b3\s+sentences\b'
+        - '(?i)\b62\s+(?:characters|chars)\b'
+        - '(?i)\b(?:most\s+frequent(?:\s+word)?|top\s+word|frequent\s+word)[\s:=|·]+copper\b'
       max_actions: 10
     - goal: 'Replace the text with: Amber waves break. Amber gulls call. Amber sails turn. Amber clouds drift.'
       see:
-        - '(?i)(?:(?:word\s*count|words?)[\s\S]{0,24}\b12\b|\b12\b[\s\S]{0,24}(?:words?|word\s*count))'
-        - '(?i)(?:sentences?[\s\S]{0,24}\b4\b|\b4\b[\s\S]{0,24}sentences?)'
-        - '(?i)(?:(?:characters?|chars?)[\s\S]{0,30}\b63\b|\b63\b[\s\S]{0,30}(?:characters?|chars?))'
-        - '(?i)(?:(?:most\s+frequent|top\s+word|frequent\s+word)[\s\S]{0,30}\bamber\b|\bamber\b[\s\S]{0,30}(?:most\s+frequent|top\s+word|frequent\s+word))'
+        - '(?i)\b12\s+words\b'
+        - '(?i)\b4\s+sentences\b'
+        - '(?i)\b63\s+(?:characters|chars)\b'
+        - '(?i)\b(?:most\s+frequent(?:\s+word)?|top\s+word|frequent\s+word)[\s:=|·]+amber\b'
       absent:
-        - '(?i)\bcopper\b'
-        - '(?i)(?:(?:characters?|chars?)[\s\S]{0,30}\b62\b|\b62\b[\s\S]{0,30}(?:characters?|chars?))'
+        - '(?i)\b62\s+(?:characters|chars)\b'
 
 - id: math-base-convert
   prompt: |
-    Build a number base converter. Enter a non-negative whole number in decimal and show it converted to binary, octal, and hexadecimal at the same time. If the input is not valid, show a clear error message and do not leave an old conversion on screen.
+    Build a number base converter. Enter a non-negative whole number in decimal and show it converted to binary, octal, and hexadecimal at the same time. Put each base name directly before its result. If the input is not valid, show a clear error message and do not leave an old conversion on screen.
   requirements:
     - Accepts a decimal whole number.
     - Shows binary, octal, and hexadecimal conversions simultaneously.
@@ -207,25 +208,26 @@
   workflow:
     - goal: Convert the decimal number 2025 to binary, octal, and hexadecimal.
       see:
-        - '(?:0b)?11111101001\b'
-        - '(?:0o)?3751\b'
-        - '(?i)(?:0x)?7e9\b'
+        - '(?i)\b(?:binary|bin|base\s*2)\b[\s:=|·]+(?:0b)?11111101001(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:octal|oct|base\s*8)\b[\s:=|·]+(?:0o)?3751(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:hex(?:adecimal)?|base\s*16)\b[\s:=|·]+(?:0x)?7e9(?:$|[^\w.,]|[.,](?:\s|$))'
       max_actions: 8
     - goal: Convert 4095 instead.
       see:
-        - '(?:0b)?111111111111\b'
-        - '(?:0o)?7777\b'
-        - '(?i)(?:0x)?fff\b'
+        - '(?i)\b(?:binary|bin|base\s*2)\b[\s:=|·]+(?:0b)?111111111111(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:octal|oct|base\s*8)\b[\s:=|·]+(?:0o)?7777(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:hex(?:adecimal)?|base\s*16)\b[\s:=|·]+(?:0x)?fff(?:$|[^\w.,]|[.,](?:\s|$))'
       absent:
-        - '(?i)(?:0x)?7e9\b'
-        - '(?:0o)?3751\b'
+        - '(?i)\b(?:binary|bin|base\s*2)\b[\s:=|·]+(?:0b)?11111101001(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:octal|oct|base\s*8)\b[\s:=|·]+(?:0o)?3751(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:hex(?:adecimal)?|base\s*16)\b[\s:=|·]+(?:0x)?7e9(?:$|[^\w.,]|[.,](?:\s|$))'
     - goal: Enter 12G as the number and verify the converter reports it as invalid instead of keeping the previous conversion.
       see:
         - '(?i)\b(?:invalid|not valid|not a valid|error)\b'
       absent:
-        - '(?i)(?:0x)?fff\b'
-        - '(?:0o)?7777\b'
-        - '(?:0b)?111111111111\b'
+        - '(?i)\b(?:binary|bin|base\s*2)\b[\s:=|·]+(?:0b)?111111111111(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:octal|oct|base\s*8)\b[\s:=|·]+(?:0o)?7777(?:$|[^\w.,]|[.,](?:\s|$))'
+        - '(?i)\b(?:hex(?:adecimal)?|base\s*16)\b[\s:=|·]+(?:0x)?fff(?:$|[^\w.,]|[.,](?:\s|$))'
 
 - id: math-shift-hours
   prompt: |

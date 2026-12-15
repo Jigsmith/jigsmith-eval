@@ -382,7 +382,7 @@
 
 - id: plan-event-milestones
   prompt: |
-    Build an event milestone planner. Create an event with a name and event date displayed in ISO format. Add milestones with a title and due date. Show how many days before the event each milestone is due, sort milestones by due date, flag milestones due after the event, and show a completed count like 1 of 3 done. Let me mark milestones done. Keep everything between visits.
+    Build an event milestone planner. Create an event with a name and event date displayed in ISO format. Add milestones with a title and due date. Show how many days before the event each milestone is due, sort milestones by due date, flag milestones due after the event, and show a completed count like 1 of 3 done. Let me mark milestones done. Display Open or Done immediately after each milestone title. Keep everything between visits.
   requirements:
     - Creates an event and shows each milestone's number of days before the event
     - Sorts milestones by due date and flags milestones due after the event
@@ -410,12 +410,15 @@
     - goal: "Mark Venue booked as done."
       max_actions: 3
       see:
+        - '(?i)Venue\s+booked[\s:·|]+Done\b'
+        - '(?i)Demo\s+ready[\s:·|]+Open\b'
+        - '(?i)Final\s+invites[\s:·|]+Open\b'
         - '(?i)\b1\s*(?:of|/)\s*3\b'
     - reload: true
       see:
-        - '(?i)Venue\s+booked'
-        - '(?i)Demo\s+ready'
-        - '(?i)Final\s+invites'
+        - '(?i)Venue\s+booked[\s:·|]+Done\b'
+        - '(?i)Demo\s+ready[\s:·|]+Open\b'
+        - '(?i)Final\s+invites[\s:·|]+Open\b'
         - '(?i)\b111\s+days?\b'
         - '(?i)\b10\s+days?\b'
         - '(?i)\b1\s*(?:of|/)\s*3\b'

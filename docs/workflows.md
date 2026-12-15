@@ -109,6 +109,8 @@ Put the following in `cases/books.yaml`.
   For multi-item lists, check the status immediately beside each title.
   Assert that the other item keeps its previous state. A broad expression
   between a title and its status can match the next row by mistake.
+  For numeric fields, match a complete value next to its label. Test with
+  swapped values, missing signs, extra digits and stale results.
 - A goal whose expectations already hold before any input fails. This can
   reveal an ambiguous test or a static mockup. A blank page cannot pass a
   negative assertion. A wait alone cannot complete a goal. A reload is a
@@ -138,9 +140,10 @@ The player can click a numbered control or a screenshot position, fill,
 select, press a key, scroll, drag or wait. Control actions check the current
 label, role, visibility and hit target. The browser receives mouse and
 keyboard events. Native select and picker fields use the visible form control's
-value and emit input and change events. Pickers reject invalid values and
-respect the field’s minimum, maximum and step. Native dialogs are accepted
-automatically. The player cannot inspect the source or the generator's tools.
+value and emit input and change events only for a changed selection.
+Pickers reject values outside the field's minimum, maximum and step.
+Chromium accepts native dialogs automatically. The player cannot inspect the
+source or use the generator's tools.
 Chromium's virtual clock pauses during model calls so slow inference does
 not consume a timed confirmation. A normal action advances it by 350 ms.
 A wait adds 600 ms. After the final screenshot Chromium advances one more
@@ -149,13 +152,15 @@ messages before closing the tab. Errors later than this window can still go
 undetected. The workflow has a separate ten-minute wall-clock limit.
 
 The verifier uses rendered DOM text, including scrollable content. It
-excludes hidden fields, clipped text fragments, chooser options and
-editable text. Hidden and disabled native options cannot be selected.
+excludes hidden fields, clipped text fragments, offscreen fixed elements,
+chooser options and editable text. Hidden and disabled native options
+cannot be selected.
 The verifier marks the evaluation incomplete if the screen text exceeds
 64,000 UTF-16 code units. The shorter text excerpt sent to the player has
 a separate 6,000-byte limit. Results drawn only on a canvas or inside an
-image need a visible text readout for deterministic checking. A matching string alone cannot prove every behavior, layout,
-animation, audio cue or accessibility property. Screenshots and the judge's
+image need a visible text readout for deterministic checking. Text alone
+cannot prove every behavior, layout, animation, audio cue or accessibility
+property. Screenshots and the judge's
 reasons help distinguish a product issue from an ambiguous check or a player
 mistake. Browser checks run generated code and can make network requests.
 Use a suitably isolated environment and synthetic data. Keep logs, images,
@@ -177,10 +182,19 @@ screenshot cannot be captured, the report records `browser.capture_errors`
 and skips the player and judge for that run.
 
 The judge receives the trace and, when enabled, a bounded selection of
-screenshots. A malformed workflow grade is retried once. The result includes
-both calls in the reported judge cost. The additional `interaction_quality` dimension considers
-discoverability, effort, hierarchy, feedback and recovery. It is a subjective
-1–5 score. The deterministic `workflow` check determines task success.
+screenshots. Each requested requirement needs its own true or false verdict.
+A malformed workflow grade is retried once. The reported judge cost
+includes both calls. The `interaction_quality` dimension considers
+discoverability, effort, hierarchy, feedback and recovery. It is a
+subjective 1–5 score. The deterministic `workflow` check determines
+task success.
+
+To check a new rubric, compare two copies of one app with the same inputs.
+For example, reduce the button size and contrast in the second copy while
+leaving the behavior intact. Both copies should finish the task. Inspect how
+the visual and interaction scores respond, and check whether the reasons
+cite the change you made. Separately, try an exception after a successful
+save to verify that the functional check catches it.
 
 In `evolve`, a failed workflow or app runtime error on a workflow case earns zero
 for that trial. A challenger that fails any required workflow cannot breed,

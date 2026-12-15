@@ -163,6 +163,27 @@ func TestWorkflowSelectionProtectsHoldout(t *testing.T) {
 	}
 }
 
+func TestWorkflowJudgeRequiresValidVerdicts(t *testing.T) {
+	wants := []string{"Saves input", "Can reset"}
+	parse := func(verdicts string, grade *Judgement) error {
+		return parseScores("{"+grades+`,"interaction_quality":{"score":4},"requirements":`+verdicts+"}", wants, workflowDimensions, grade)
+	}
+	for _, verdicts := range []string{
+		`null`, `"wrong type"`, `[]`,
+		`[{"requirement":"Saves input","met":true}]`,
+		`[{"requirement":"Saves input","met":true},{"requirement":"Saves input","met":false}]`,
+		`[{"requirement":"Saves input","met":true},{"requirement":"Can reset","met":"false"}]`,
+		`[{"requirement":"Saves input","met":true},{"requirement":"Can reset","met":null}]`,
+		`[{"requirement":"Saves input","met":true},{"requirement":"Can reset"}]`,
+		`[{"requirement":"Saves input","met":true},{"requirement":"Loads input","met":true}]`,
+	} {
+		require.ErrorContains(t, parse(verdicts, &Judgement{}), "requirement")
+	}
+	grade := &Judgement{}
+	require.NoError(t, parse(`[{"requirement":"Can reset.","met":false},{"requirement":"Saves input","met":true}]`, grade))
+	require.Equal(t, 0.5, grade.RequirementsMet)
+}
+
 func TestWorkflowJudgeRetriesMalformedGradeOnce(t *testing.T) {
 	rubric, err := promptFS.ReadFile("prompts/judge_rubric.md")
 	require.NoError(t, err)
