@@ -159,6 +159,9 @@ func rank(population []candidate, results *Results, cases []Case, repetitions in
 			return fmt.Errorf("duplicate or unexpected trial %v", key)
 		}
 		delete(pending, key)
+		if r.Browser != nil && len(r.Browser.CaptureErrors) > 0 {
+			return fmt.Errorf("%s/%s: incomplete browser evidence", c.ID, r.Case)
+		}
 		if r.Error != "" || r.SourceSize == 0 {
 			if steps > 0 {
 				c.FailedWorkflows++

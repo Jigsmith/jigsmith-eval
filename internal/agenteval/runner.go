@@ -189,6 +189,8 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 				if err != nil {
 					r.Error = err.Error()
 					writeErrors[i] = err
+				} else if r.Browser != nil && len(r.Browser.CaptureErrors) > 0 {
+					writeErrors[i] = fmt.Errorf("%s/%s: incomplete browser evidence: %s", r.Variant, r.Case, strings.Join(r.Browser.CaptureErrors, " | "))
 				} else if r.Journey != nil && r.Journey.Error != "" {
 					writeErrors[i] = fmt.Errorf("%s/%s: workflow evaluation failed: %s", r.Variant, r.Case, r.Journey.Error)
 				}
@@ -270,6 +272,14 @@ func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
 	var shots []string
 	if br != nil {
 		r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
+		if len(r.Browser.CaptureErrors) > 0 {
+			r.Checks = append(r.Checks, browserChecks(r.Browser)...)
+			if len(c.Workflow) > 0 {
+				r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Error: "incomplete browser capture"}
+				r.Checks = append(r.Checks, r.Journey.check())
+			}
+			return
+		}
 		if len(c.Workflow) > 0 {
 			r.Journey = br.play(ctx, c, dir, e.player)
 			r.Journey.Player = e.suite.Player
@@ -310,7 +320,7 @@ func runLine(r *Run) string {
 	if w := r.Journey; w != nil {
 		line += fmt.Sprintf(", workflow %d/%d (%d actions, $%.4f)", w.Completed, w.Total, len(w.Attempts), w.CostUSD)
 		if !w.Passed {
-			line += " failed: " + w.check().Detail
+			line += " " + w.Outcome() + ": " + w.check().Detail
 		}
 	}
 	if r.Judgement != nil {

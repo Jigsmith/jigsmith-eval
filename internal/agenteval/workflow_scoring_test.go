@@ -40,6 +40,7 @@ func TestWorkflowSummaryMergesEvidenceAndEscapesLabels(t *testing.T) {
 	res := &Results{Suite: "x", Variants: []VariantRecord{{Variant: Variant{Name: "v"}}}, Cases: []Case{{ID: "task", Workflow: []Step{{Goal: "Add pear"}, {Reload: true}}}}, Runs: []*Run{
 		{Case: "task", Variant: "v", Repetition: 1, SourceSize: 1, Dir: "runs/v/task/r1", Journey: j, Checks: []Check{j.check()}, Judgement: &Judgement{Dimensions: []Dimension{{Name: "interaction_quality", Score: 2}}}},
 		{Case: "task", Variant: "v", Repetition: 2, Error: "no artifact", Journey: &Journey{Total: 2, Failure: "no artifact"}},
+		{Case: "task", Variant: "v", Repetition: 3, SourceSize: 1, Journey: &Journey{Total: 2, Error: "incomplete browser capture"}},
 	}}
 	require.NoError(t, WriteResults(dir, res))
 	merged, err := LoadResults(out, dir)
@@ -49,6 +50,7 @@ func TestWorkflowSummaryMergesEvidenceAndEscapesLabels(t *testing.T) {
 	row := s.Rows[0]
 	require.True(t, s.HasWorkflows)
 	require.Equal(t, 2, row.Workflows)
+	require.Equal(t, 1, row.IncompleteWorkflows)
 	require.Zero(t, row.PassedWorkflows)
 	require.Equal(t, 4, row.Steps)
 	require.Equal(t, 1, row.CompletedSteps)
@@ -56,12 +58,14 @@ func TestWorkflowSummaryMergesEvidenceAndEscapesLabels(t *testing.T) {
 	require.Equal(t, 1, row.Ineffective)
 	require.Equal(t, 0.04, row.PlayerCostUSD)
 	require.Equal(t, 2.0, row.JudgeDims["interaction_quality"])
-	require.Contains(t, s.Markdown(), "| v | 0/2 | 1/4 | 1 | 1 | 2 | $0.0400 |")
+	require.Contains(t, s.Markdown(), "| v | 0/2 | 1/4 | 1 | 1 | 2 | $0.0400 | 1 |")
+	require.Contains(t, s.Markdown(), "incomplete — incomplete browser capture")
 	page, err := os.ReadFile(filepath.Join(out, "report.html"))
 	require.NoError(t, err)
 	require.Contains(t, string(page), "../runs/v/task/r1/one.png")
 	require.Contains(t, string(page), "../runs/v/task/r1/start.png")
 	require.Contains(t, string(page), "demo/player")
+	require.Contains(t, string(page), "workflow incomplete")
 	require.NotContains(t, string(page), "<script>bad()")
 }
 
@@ -75,6 +79,7 @@ func TestRankDisqualifiesBrokenWorkflows(t *testing.T) {
 		{"blocked", func(r *Run) { r.Journey.Passed = false }, false},
 		{"runtime", func(r *Run) { r.Journey.Errors = []string{"error"} }, false},
 		{"desktop crash", func(r *Run) { r.Browser.Errors = []string{"error"} }, false},
+		{"incomplete capture", func(r *Run) { r.Browser.CaptureErrors = []string{"screenshot write failed"} }, true},
 		{"partial", func(r *Run) { r.Journey.Completed = 0 }, false},
 		{"generation failure", func(r *Run) { r.Error = "model failed" }, false},
 		{"missing", func(r *Run) { r.Journey = nil }, true},
@@ -91,7 +96,7 @@ func TestRankDisqualifiesBrokenWorkflows(t *testing.T) {
 			pop := []candidate{{ID: "control"}, {ID: "bad", Clauses: []string{"Pretty"}}}
 			err := rank(pop, &Results{Runs: []*Run{bad, control}}, cases, 1, true, true)
 			if tc.invalid {
-				require.ErrorContains(t, err, "workflow evidence")
+				require.ErrorContains(t, err, "evidence")
 				return
 			}
 			require.NoError(t, err)

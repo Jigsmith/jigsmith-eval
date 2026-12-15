@@ -133,14 +133,19 @@ The player can click a numbered control or a screenshot position, fill,
 select, press a key, scroll, drag or wait. Control actions check the current
 label, role, visibility and hit target. The browser receives mouse and
 keyboard events. Native select and picker fields use the visible form control's
-value and emit input and change events. Native dialogs are accepted
+value and emit input and change events. Pickers reject invalid values and
+respect the field’s minimum, maximum and step. Native dialogs are accepted
 automatically. The player cannot inspect the source or the generator's tools.
 Chromium's virtual clock pauses during model calls so slow inference does
 not consume a timed confirmation. A normal action advances it by 350 ms.
-A wait adds 600 ms. The workflow has a separate ten-minute wall-clock limit.
+A wait adds 600 ms. After the final screenshot Chromium advances one more
+second to catch delayed exceptions. The harness reads the remaining console
+messages before closing the tab. Errors later than this window can still go
+undetected. The workflow has a separate ten-minute wall-clock limit.
 
 The verifier uses rendered DOM text, including scrollable content. It
-excludes hidden fields, chooser options and editable text. Results drawn only
+excludes hidden fields, text fully clipped by an ancestor, chooser options
+and editable text. Results drawn only
 on a canvas or inside an image need a visible text readout for deterministic
 checking. A matching string alone cannot prove every behavior, layout,
 animation, audio cue or accessibility property. Screenshots and the judge's
@@ -158,7 +163,11 @@ A purely visual change can leave that snapshot unchanged. Exceptions and
 console errors are recorded from page load through the interaction, including
 the most recent action number. A blocked player, action budget exhaustion or
 runtime error fails the workflow. A provider, protocol or browser failure
-marks the evaluation incomplete and surfaces as a command error.
+marks the evaluation incomplete and surfaces as a command error. Incomplete
+workflows have a separate count in the report. Their calls, actions and costs
+are retained and their goals are excluded from pass rates. If a required
+screenshot cannot be captured, the report records `browser.capture_errors`
+and skips the player and judge for that run.
 
 The judge receives the trace and, when enabled, a bounded selection of
 screenshots. A malformed workflow grade is retried once. The result includes
@@ -166,11 +175,12 @@ both calls in the reported judge cost. The additional `interaction_quality` dime
 discoverability, effort, hierarchy, feedback and recovery. It is a subjective
 1–5 score. The deterministic `workflow` check determines task success.
 
-In `evolve`, a failed workflow or browser error on a workflow case earns zero
+In `evolve`, a failed workflow or app runtime error on a workflow case earns zero
 for that trial. A challenger that fails any required workflow cannot breed,
 enter the held-out comparison or be recommended. If an entire generation
 has no eligible challengers, another generation starts from the guidance pool.
 When this happens in the last training round the holdout stays unused.
 Inspect the report or resume with more generations. Missing evaluation
-evidence invalidates the round. Start with a small set of calibrated tasks
+evidence, including an unsuccessful screenshot capture, invalidates the round.
+Start with a small set of calibrated tasks
 and reserve separate cases for validation.

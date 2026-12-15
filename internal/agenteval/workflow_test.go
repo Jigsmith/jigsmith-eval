@@ -264,6 +264,31 @@ func TestWorkflowLibrary(t *testing.T) {
 	}
 }
 
+func TestMatrixVerifierChecksSignsAndOrder(t *testing.T) {
+	s, err := LoadSuite("../../evals/workflows/suite.yaml")
+	require.NoError(t, err)
+	require.NoError(t, s.Filter(nil, []string{"math-matrix-inverse"}))
+	steps := s.Cases[0].Workflow
+	require.Empty(t, steps[0].unmet("det(A) = 10\nInverse: [[0.40, -0.20], [-0.50, +0.50]]"))
+	require.Empty(t, steps[1].unmet("Determinant 14\n0.29 −0.14 / −0.21 0.36"))
+	for _, tc := range []struct {
+		step int
+		text string
+	}{
+		{0, "Determinant 10\n0.40 −0.20 / −0.50 −0.50"},
+		{0, "Determinant 10\n0.40 −0.20 / −0.50"},
+		{0, "Determinant 10\n−0.40 −0.20 / −0.50 0.50"},
+		{0, "Determinant −10\n0.40 −0.20 / −0.50 0.50"},
+		{0, "Determinant 10\n0.40 −0.50 / −0.20 0.50"},
+		{1, "Determinant 14\n0.29 −0.21 / −0.14 0.36"},
+		{1, "Determinant 14\n0.29 −0.14 / −0.21 −0.36"},
+		{2, "Determinant 0"},
+		{2, "Determinant 0.32\nSingular matrix"},
+	} {
+		require.NotEmpty(t, steps[tc.step].unmet(tc.text), "incorrect result accepted: %s", tc.text)
+	}
+}
+
 func TestPlayerPiCallIsIsolated(t *testing.T) {
 	dir := t.TempDir()
 	pi := filepath.Join(dir, "pi")

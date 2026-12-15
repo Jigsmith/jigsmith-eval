@@ -78,7 +78,8 @@ func TestBrowserFailsOnErrorsAfterClick(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
 	const html = `<!doctype html><body>
-	<button onclick="this.innerText='Saved';setTimeout(()=>{console.error('render broke');throw Error('late failure')},45)">Save</button>`
+	<script>console.debug = () => { throw Error('page console was touched') }</script>
+	<button onclick="this.innerText='Saved';setTimeout(()=>{console.error('render broke');throw Error('late failure')},850)">Save</button>`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
 	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved"}}}}
 	p := playFunc(func(context.Context, observation, string) (plan, float64, error) {
@@ -153,25 +154,35 @@ func TestBrowserFillsDateAndTime(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
 	const html = `<!doctype html><body>
- <label>Day<input type=date></label>
- <label>At<input type=time></label>
+ <label>Day<input type=date min=2032-02-01 max=2032-02-29></label>
+ <label>At<input type=time step=900></label>
  <output></output>
  <script>
  document.addEventListener("change",()=>document.querySelector("output").innerText=
    [...document.querySelectorAll("input")].map(i=>i.value).join(" at "))
  </script>`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
-	c := Case{Workflow: []Step{{Goal: "Book an event", MaxActions: 3, See: []string{"2032-02-29 at 14:30"}}}}
+	invalid := []action{
+		{Op: "fill", ID: 1, Text: "2031-02-29"},
+		{Op: "fill", ID: 1, Text: "2032-01-31"},
+		{Op: "fill", ID: 1, Text: "2032-03-01"},
+		{Op: "fill", ID: 2, Text: "14:31"},
+	}
+	c := Case{Workflow: []Step{{Goal: "Book an event", MaxActions: 6, See: []string{"2032-02-29 at 14:30"}}}}
 	p := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
-		if len(in.History) == 0 {
-			return plan{Actions: []action{{Op: "fill", ID: 1, Text: "2031-02-29"}}}, 0, nil
+		for _, attempt := range in.History {
+			require.Contains(t, attempt.Problem, "Invalid value")
 		}
-		require.Contains(t, in.History[0].Problem, "Invalid value")
+		require.Empty(t, in.Screen.Controls[0].Value)
+		require.Empty(t, in.Screen.Controls[1].Value)
+		if n := len(in.History); n < len(invalid) {
+			return plan{Actions: []action{invalid[n]}}, 0, nil
+		}
 		return plan{Actions: []action{{Op: "fill", ID: 1, Text: "2032-02-29"}, {Op: "fill", ID: 2, Text: "14:30"}}}, 0, nil
 	})
 	j := b.play(t.Context(), c, dir, p)
 	require.True(t, j.Passed, "%+v", j)
-	require.Equal(t, 1, j.Ineffective)
+	require.Equal(t, len(invalid), j.Ineffective)
 }
 
 func TestBrowserGesturesAndKeyboard(t *testing.T) {
@@ -258,4 +269,62 @@ func TestBrowserFeedsWorkflowFailureToJudge(t *testing.T) {
 	require.Equal(t, statusFail, checkByName(t, r.Checks, "runtime_errors").Status)
 	require.Equal(t, statusFail, checkByName(t, r.Checks, "workflow").Status)
 	require.Equal(t, statusPass, checkByName(t, r.Checks, "renders_content").Status)
+}
+
+func TestBrowserHidesClippedAndEditableAnswers(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+ <div style="height:0;overflow:hidden"><p>Solved</p><button>Invisible</button></div>
+ <div style="overflow:clip;width:20px"><div style="margin-left:30px">Solved</div></div>
+ <div contenteditable aria-label="Guess one">Guess</div>
+ <div contenteditable="plaintext-only" aria-label="Guess two">Guess</div>
+ <div contenteditable="true" aria-label="Guess three"><span>Solved</span></div>
+ <p>Ready</p>
+ <div style="height:20px;overflow:auto"><div style="margin-top:50px">Reachable</div></div>
+ <button onclick="this.textContent='Solved'">Check</button>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Solve", MaxActions: 3, See: []string{"Solved"}}}}
+	p := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+		require.NotContains(t, in.Screen.Text, "Solved")
+		require.NotContains(t, in.Screen.Text, "Invisible")
+		require.Contains(t, in.Screen.Text, "Reachable")
+		require.Len(t, in.Screen.Controls, 4)
+		for i := range 3 {
+			require.Equal(t, "editable", in.Screen.Controls[i].Kind)
+		}
+		if n := len(in.History); n < 2 {
+			return plan{Actions: []action{{Op: "fill", ID: n + 1, Text: "Solved"}}}, 0, nil
+		}
+		require.Equal(t, "Solved", in.Screen.Controls[0].Value)
+		require.Equal(t, "Solved", in.Screen.Controls[1].Value)
+		return plan{Actions: []action{{Op: "click", ID: 4}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, p)
+	require.True(t, j.Passed, "%+v", j)
+	require.Len(t, j.Attempts, 3)
+}
+
+func TestBrowserCaptureFailureInvalidatesEvidence(t *testing.T) {
+	dir := t.TempDir()
+	html := []byte("<!doctype html><body><button>Save</button>")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), html, 0600))
+	// Block one screenshot write even when the tests run as root.
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "desktop-light.png"), 0700))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved"}}}}
+	j := &fakeJudge{}
+	e := evaluators{br: testBrowser(t), judge: j, suite: &Suite{}}
+	r := &Run{SourceSize: len(html), Journey: &Journey{Failure: "no artifact to exercise"}}
+	e.assess(t.Context(), c, dir, r)
+	require.Len(t, r.Browser.CaptureErrors, 1)
+	require.Contains(t, r.Browser.CaptureErrors[0], "desktop-light")
+	require.Empty(t, r.Browser.Errors)
+	require.Empty(t, j.seen)
+	require.Nil(t, r.Judgement)
+	require.Empty(t, r.Journey.Failure)
+	require.Contains(t, r.Journey.Error, "capture")
+	require.Equal(t, statusFail, checkByName(t, r.Checks, "browser_capture").Status)
+	for _, name := range []string{"runtime_errors", "renders_content", "phone_layout", "dark_mode_renders", "workflow"} {
+		require.Equal(t, statusSkip, checkByName(t, r.Checks, name).Status)
+	}
 }

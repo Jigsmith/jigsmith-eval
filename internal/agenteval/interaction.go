@@ -53,7 +53,7 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	defer end()
 	errs := set{}
 	var index atomic.Int32
-	drain := watchErrors(tab, cancel, errs, &index)
+	drain := watchErrors(tab, errs, &index)
 	// A native alert or confirmation would otherwise stall CDP indefinitely.
 	dialogs := chromedp.Events(tab, page.JavascriptDialogOpening)
 	go func() {
@@ -70,7 +70,19 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	if err == nil {
 		err = result.walk(timed, session, player, c, dir)
 	}
-	drain()
+	// A success message can appear before an asynchronous save fails.
+	// Observe one extra second of page time after the final screenshot.
+	if err == nil && len(result.Attempts) > 0 {
+		settle, stop := context.WithTimeout(timed, 15*time.Second)
+		err = advance(settle, 1000)
+		stop()
+		if err != nil {
+			err = fmt.Errorf("settle after last action: %w", err)
+		}
+	}
+	if closeErr := drain(); err == nil {
+		err = closeErr
+	}
 	result.Errors = errs.sorted(20)
 	if errors.Is(err, errLeftApp) {
 		result.Failure = err.Error()

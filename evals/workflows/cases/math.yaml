@@ -343,7 +343,7 @@
 
 - id: math-matrix-inverse
   prompt: |
-    Build a 2x2 matrix calculator. Enter the four entries of a 2x2 matrix and show its determinant and inverse, with entries rounded to two decimals. If the determinant is zero, show that the matrix is singular instead of showing an inverse.
+    Build a 2x2 matrix calculator. Enter the four entries of a 2x2 matrix and show its determinant and inverse, with the four inverse entries displayed in row order and rounded to two decimals. If the determinant is zero, show that the matrix is singular instead of showing an inverse.
   requirements:
     - Computes the determinant of a 2x2 matrix.
     - Shows the inverse entries rounded to two decimals.
@@ -353,19 +353,13 @@
   workflow:
     - goal: Calculate the determinant and inverse of the matrix with top row 5, 2 and bottom row 5, 4.
       see:
-        - '(?i)(?:(?:determinant|det)[\s\S]{0,20}\b10(?:\.0+)?\b|\b10(?:\.0+)?\b[\s\S]{0,20}(?:determinant|det))'
-        - '\b0\.50?\b'
-        - '[-−]0\.50?\b'
-        - '[-−]0\.20?\b'
-        - '\b0\.40?\b'
+        - '(?im)(?:\bdet(?:erminant)?\b[^\d−-]{0,20}\+?10(?:\.0+)?\b|^\s*\+?10(?:\.0+)?\s+det(?:erminant)?\b)'
+        - '(?im)(?:^|inverse|[:=|\[(⎡])\s*\+?0\.40?\b[\s,|]+[-−]\s*0\.20?\b[\s,;|/()\[\]⎤⎣]+[-−]\s*0\.50?\b[\s,|]+\+?0\.50?\b'
       max_actions: 10
     - goal: Change the matrix to top row 5, 2 and bottom row 3, 4.
       see:
-        - '(?i)(?:(?:determinant|det)[\s\S]{0,20}\b14(?:\.0+)?\b|\b14(?:\.0+)?\b[\s\S]{0,20}(?:determinant|det))'
-        - '\b0\.29\b'
-        - '[-−]0\.14\b'
-        - '[-−]0\.21\b'
-        - '\b0\.36\b'
+        - '(?im)(?:\bdet(?:erminant)?\b[^\d−-]{0,20}\+?14(?:\.0+)?\b|^\s*\+?14(?:\.0+)?\s+det(?:erminant)?\b)'
+        - '(?im)(?:^|inverse|[:=|\[(⎡])\s*\+?0\.29\b[\s,|]+[-−]\s*0\.14\b[\s,;|/()\[\]⎤⎣]+[-−]\s*0\.21\b[\s,|]+\+?0\.36\b'
       absent:
         - '\b0\.50?\b'
         - '[-−]0\.50?\b'
@@ -374,7 +368,8 @@
       max_actions: 8
     - goal: Enter a matrix with top row 2, 4 and bottom row 1, 2 to check the singular case.
       see:
-        - '(?i)(?:singular|no inverse|not invertible|cannot be inverted|determinant[^\n]{0,20}\b0(?:\.0+)?\b)'
+        - '(?im)(?:\bdet(?:erminant)?\b[^\d]{0,20}0(?:\.0+)?(?:[^\d.]|$)|^\s*0(?:\.0+)?\s+det(?:erminant)?\b)'
+        - '(?i)(?:\bsingular\b|no inverse|not invertible|cannot be inverted)'
       absent:
         - '\b0\.29\b'
         - '[-−]0\.14\b'

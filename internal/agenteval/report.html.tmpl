@@ -79,13 +79,13 @@
 <h2>Browser workflows</h2>
 <section class="panel scroll">
 <table>
-<tr><th>variant</th><th>passed</th><th>steps completed</th><th>actions</th><th>unchanged or invalid</th><th>player calls</th><th>player cost</th></tr>
-{{range .Rows}}{{if .Workflows}}
+<tr><th>variant</th><th>passed</th><th>steps completed</th><th>actions</th><th>unchanged or invalid</th><th>player calls</th><th>player cost</th><th>incomplete</th></tr>
+{{range .Rows}}{{if or .Workflows .IncompleteWorkflows}}
 <tr><td><strong>{{.Name}}</strong></td><td>{{.PassedWorkflows}}/{{.Workflows}}</td><td>{{.CompletedSteps}}/{{.Steps}}</td>
-<td>{{.Actions}}</td><td>{{.Ineffective}}</td><td>{{.PlayerCalls}}</td><td>{{usd .PlayerCostUSD}}</td></tr>
+<td>{{.Actions}}</td><td>{{.Ineffective}}</td><td>{{.PlayerCalls}}</td><td>{{usd .PlayerCostUSD}}</td><td>{{.IncompleteWorkflows}}</td></tr>
 {{end}}{{end}}
 </table>
-<p class="muted">A workflow passes when every step succeeds without a runtime error. Unchanged actions leave the observed text, controls and scroll position the same. They may still change the image.</p>
+<p class="muted">A workflow passes when every step succeeds without a runtime error. Incomplete evaluations are excluded from pass rates. Unchanged actions leave the observed text, controls and scroll position the same. They may still change the image.</p>
 </section>
 {{end}}
 
@@ -140,7 +140,7 @@
           <span class="chip">checks {{pct .CheckRate}}</span>
           {{if .Consistency}}<span class="chip">consistency {{num .Consistency.Score}}</span>{{end}}
           {{if .Judgement}}{{if .Judgement.Error}}<span class="chip error">judge failed</span>{{else}}<span class="chip">judge {{num .Judgement.Overall}}</span><span class="chip">reqs {{pct .Judgement.RequirementsMet}}</span>{{end}}{{end}}
-          {{with .Journey}}<span class="chip {{if not .Passed}}error{{end}}">workflow {{if .Passed}}passed{{else}}failed{{end}} · {{.Completed}}/{{.Total}} steps</span>{{end}}
+          {{with .Journey}}<span class="chip {{if not .Passed}}error{{end}}">workflow {{.Outcome}} · {{.Completed}}/{{.Total}} steps</span>{{end}}
           <span class="chip">{{usd .Process.CostUSD}}</span>
           <span class="chip">{{printf "%.0f" .Duration}}s</span>
           <span class="chip">{{.Process.TotalToolCalls}} tools</span>
@@ -153,6 +153,7 @@
         <details>
           <summary>Interaction trace · {{len .Attempts}} actions · {{.Ineffective}} unchanged or invalid</summary>
           <p class="muted">{{with .Player}}{{.Provider}}/{{.Model}} · {{end}}{{.Calls}} calls · {{usd .CostUSD}}</p>
+          {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
           {{if .Initial}}<a href="{{$dir}}/{{.Initial}}">Starting screen</a>{{end}}
           <ol>{{range .Attempts}}
             <li><a href="{{$dir}}/{{.Shot}}">Step {{.Step}} · {{.Action.Op}}</a> {{.Label}}

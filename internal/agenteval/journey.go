@@ -184,9 +184,20 @@ func (j *Journey) judgeEvidence(steps []Step) string {
 	return b.String()
 }
 
+// Outcome distinguishes a broken app from an interrupted evaluation.
+func (j *Journey) Outcome() string {
+	if j.Error != "" {
+		return "incomplete"
+	}
+	if j.Passed {
+		return "passed"
+	}
+	return "failed"
+}
+
 func (j *Journey) check() Check {
 	if j.Error != "" {
-		return Check{Name: "workflow", Status: statusFail, Detail: j.Error}
+		return skip("workflow", j.Error)
 	}
 	if !j.Passed {
 		return Check{Name: "workflow", Status: statusFail, Detail: j.Failure}

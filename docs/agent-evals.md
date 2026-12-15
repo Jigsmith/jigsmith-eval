@@ -86,7 +86,8 @@ handling work as for `run`.
   grader or entirely failed control stops the round. Shorter additions win
   ties.
 - In a [workflow experiment](workflows.md), failing a workflow or logging
-  a browser error on a workflow case makes that trial worth zero. Only
+  an app runtime error on a workflow case makes that trial worth zero.
+  Missing screenshot evidence invalidates the comparison. Only
   challengers that passed every required workflow can become parents or
   finalists. With no eligible parents the next generation samples fresh
   guidance. With no eligible finalist the holdout remains unused.
@@ -279,6 +280,7 @@ is that they are free and repeatable.
 | `seed_changed` | a seeded case's source or widget differs from the seed |
 | `no_new_origins` | with `expect.no_new_origins`, the result names no network origin (in attributes, CSS or script strings) that the seed did not; catches a homemade sync relay where the platform already syncs |
 | `keeps_saved_data` | the source still names every saved-data key the seed had, so what the person saved keeps loading; skipped when the seed has no saved data |
+| `browser_capture` | reports missing screenshot evidence when capture fails (browser) |
 | `runtime_errors` | no uncaught exception or console error during rendering or interaction (browser) |
 | `workflow` | all requested goals and reloads succeeded without interaction errors (workflow cases) |
 | `renders_content` | the page drew text, a canvas, SVG or image (browser) |
