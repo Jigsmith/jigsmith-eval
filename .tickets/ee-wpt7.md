@@ -1,6 +1,6 @@
 ---
 id: ee-wpt7
-status: in_progress
+status: closed
 deps: []
 links: []
 created: 2026-12-15T17:03:58Z
@@ -15,4 +15,3 @@ Give Exhibit evals reusable task definitions, drive each app through its user in
 ## Acceptance Criteria
 
 Browser agents see the request and rendered interface. Cases have verifiable outcomes. Failures affect selection. Expand the task library with multiple Pi authors and test real Chromium behavior.
-
