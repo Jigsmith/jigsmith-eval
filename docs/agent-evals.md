@@ -85,7 +85,12 @@ handling work as for `run`.
   scores zero even if it saved an artifact. A missing trial, missing enabled
   grader or entirely failed control stops the round. Shorter additions win
   ties.
-- The strongest challenger from the last generation faces the control on
+- In a [workflow experiment](workflows.md), failing a workflow or logging
+  a browser error on a workflow case makes that trial worth zero. Only
+  challengers that passed every required workflow can become parents or
+  finalists. With no eligible parents the next generation samples fresh
+  guidance. With no eligible finalist the holdout remains unused.
+- The strongest eligible challenger from the last generation faces the control on
   the held-out cases. For a recommendation it must strictly beat the control
   on fitness and match or improve mean check pass rate in **both** the last
   training round and validation. Both prompts must complete every conversation
@@ -142,13 +147,17 @@ them three ways:
 
 1. **Deterministic checks** (`internal/agenteval/checks.go`), free and identical
    across variants.
-2. **A browser pass** in headless Chromium (`browser.go`), when one is found.
+2. **A browser pass** in headless Chromium (`browser.go`). Cases with a
+   `workflow` require a browser and run the interactive checks too.
 3. **A model judge** (`judge.go`), when the suite configures one.
 
 Use the Pi version pinned by Exhibit's Dockerfile (`PI_BIN` or `-pi`).
 Different Pi versions can make variants incomparable.
 
 ## Writing a suite
+
+Use [the workflow guide](workflows.md) for `case_files`, `player` and steps
+with visible outcomes. The ordinary case fields below work in both formats.
 
 ```yaml
 name: artifacts
@@ -270,7 +279,8 @@ is that they are free and repeatable.
 | `seed_changed` | a seeded case's source or widget differs from the seed |
 | `no_new_origins` | with `expect.no_new_origins`, the result names no network origin (in attributes, CSS or script strings) that the seed did not; catches a homemade sync relay where the platform already syncs |
 | `keeps_saved_data` | the source still names every saved-data key the seed had, so what the person saved keeps loading; skipped when the seed has no saved data |
-| `runtime_errors` | no uncaught exception or console error in any screenshot pass (browser) |
+| `runtime_errors` | no uncaught exception or console error during rendering or interaction (browser) |
+| `workflow` | all requested goals and reloads succeeded without interaction errors (workflow cases) |
 | `renders_content` | the page drew text, a canvas, SVG or image (browser) |
 | `phone_layout` | no sideways overflow at 390px (browser) |
 | `dark_mode_renders` | background or text color actually changes under dark mode (browser) |
@@ -297,7 +307,8 @@ do.
 The exported artifact is served over loopback and loaded at desktop size in
 light and dark mode and at phone size, plus the widget at tile size. The
 browser is found from `-chromium`, `CHROMIUM_BIN`, `CHROMIUM_TEST_BINARY`, a
-Playwright headless shell, or `chromium` on `PATH`; `-chromium off` skips it.
+Playwright headless shell, or `chromium` on `PATH`. Use `-chromium off` to skip
+the browser for suites without workflows.
 The artifact may reach the network, as it would once its owner approved its
 origins.
 
@@ -310,7 +321,9 @@ reply, and returns 1–5
 scores for `prompt_adherence`, `functionality`, `ui_consistency` and
 `visual_quality` plus a verdict per requirement. The rubric is
 `internal/agenteval/prompts/judge_rubric.md`. `judge` in the report is the mean
-of the four scores mapped to 0..1. `requirements` is the share met, counted
+of the applicable scores mapped to 0..1. Workflow cases include a fifth
+score for `interaction_quality`, grounded in the recorded browser trace and
+available screenshots. A malformed workflow grade is retried once. `requirements` is the share met, counted
 against the case's own list, so a judge that invents requirements cannot raise
 it.
 
@@ -343,11 +356,13 @@ A variant name present in both is suffixed with `@<directory>`.
 ## Cost and keys
 
 Each case takes one agent conversation per variant and repetition, plus a
-judge call when configured. Start with `-variants` and `-cases` to run a slice.
+judge call when configured. Workflow goals add player calls, bounded by each
+step's action budget. Their costs appear separately under Browser workflows.
+Start with `-variants` and `-cases` to run a slice.
 `-parallel` sets the conversation limit (default 2).
 
 Keys come from the environment or a private `-env-file`. The selected key
-travels to the adapter over stdin. The judge and optional mutation process
+travels to the adapter over stdin. The player, judge and optional mutation process
 receive their own key in a minimal environment. Keep the file outside this
 checkout. Review prompts, logs, artifacts and screenshots before sharing
 reports. Provider calls can send the case, generated output and images to

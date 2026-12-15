@@ -1,0 +1,23 @@
+name: workflows
+description: Browser tasks with independent verification of user-visible outcomes.
+defaults:
+  timeout: 10m
+variants:
+  - name: baseline
+    provider: opencode-go
+    model: deepseek-v4.1-flash
+    thinking: low
+player:
+  provider: opencode-go
+  model: deepseek-v4.1-flash
+  thinking: low
+judge:
+  provider: opencode-go
+  model: deepseek-v4.1-flash
+  thinking: low
+case_files:
+  - cases/first.yaml
+  - cases/math.yaml
+  - cases/organize.yaml
+  - cases/plan.yaml
+  - cases/play.yaml

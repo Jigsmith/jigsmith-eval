@@ -25,6 +25,9 @@ type history struct {
 func openHistory(s *Suite, role string, pool []string, opt Options, search Evolution) (*history, error) {
 	h := sha256.New()
 	inputs := []any{"v1", opt.info, s, role, pool, mutationPrompt, search.Seed, search.Population, search.ModelMutation, search.Holdout, opt.PiBin, opt.Chromium, opt.Repetitions, opt.NoJudge}
+	if s.hasWorkflows() {
+		inputs = append(inputs, playerPrompt, controlsJS)
+	}
 	// Suite JSON includes seed paths but omits their resolved contents.
 	for _, c := range s.Cases {
 		if seed := c.Seed; seed != nil {
@@ -33,12 +36,16 @@ func openHistory(s *Suite, role string, pool []string, opt Options, search Evolu
 	}
 	paths := slices.Clone(s.Variants[0].Extensions)
 	if s.Judge != nil && !opt.NoJudge {
-		if s.Judge.RubricFile != "" {
+		if s.Judge.RubricFile != "" && !s.hasWorkflows() {
+			// Preserve the input order of existing non-workflow checkpoints.
 			paths = append(paths, s.Path(s.Judge.RubricFile))
 		} else {
-			rubric, err := promptFS.ReadFile("prompts/judge_rubric.md")
+			rubric, err := s.judgeRubric()
 			if err != nil {
 				return nil, err
+			}
+			if s.hasWorkflows() {
+				rubric = []byte(workflowRubric(string(rubric)))
 			}
 			inputs = append(inputs, rubric)
 		}
@@ -121,9 +128,9 @@ func (h *history) summary(dir string) error {
 	var cost float64
 	write := func(label string, g generation) {
 		cost += g.Cost
-		fmt.Fprintf(&b, "## [%s](%s/report.html)\n\n| Role | Origin | Parents | Fitness | Checks | Completed |\n|---|---|---|---:|---:|---:|\n", label, g.Directory)
+		fmt.Fprintf(&b, "## [%s](%s/report.html)\n\n| Role | Origin | Parents | Fitness | Checks | Completed | Failed workflows |\n|---|---|---|---:|---:|---:|---:|\n", label, g.Directory)
 		for _, c := range g.Ranked {
-			fmt.Fprintf(&b, "| [%s](%s/%s.md) | %s | %s | %.4f | %.1f%% | %d |\n", c.ID, g.Directory, c.ID, c.Origin, strings.Join(c.Parents, ", "), c.Fitness, 100*c.Checks, c.Completed)
+			fmt.Fprintf(&b, "| [%s](%s/%s.md) | %s | %s | %.4f | %.1f%% | %d | %d |\n", c.ID, g.Directory, c.ID, c.Origin, strings.Join(c.Parents, ", "), c.Fitness, 100*c.Checks, c.Completed, c.FailedWorkflows)
 		}
 		b.WriteString("\n")
 	}

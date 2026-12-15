@@ -1,0 +1,461 @@
+- id: plan-itinerary-lisbon
+  prompt: |
+    Build a trip itinerary planner. I can create a trip with a name, destination, start date and end date. Show the number of nights and a day-by-day plan with all days visible together. Add activities to a day with a title, start time, duration in minutes and cost; show each activity's computed end time in 24-hour format. Show the trip's total cost and total planned hours. Keep trips and activities between visits.
+  requirements:
+    - Creating a trip shows the number of nights and a day-by-day plan
+    - Activities store day, title, start time, duration and cost, and show a computed end time
+    - Total trip cost and total planned hours update as activities are added
+    - Saved trips and activities survive a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Create a trip called Lisbon Spring to Lisbon from 2031-05-10 to 2031-05-13."
+      max_actions: 6
+      see:
+        - '(?i)Lisbon\s+Spring'
+        - '(?i)\b3\s+nights?\b'
+    - goal: "Add the Walking Tour activity on day 2 from 09:30 for 150 minutes costing 64 dollars."
+      max_actions: 10
+      see:
+        - '(?i)Walking\s+Tour'
+        - '(?i)\b12:00\b'
+    - goal: "Add the Museum Visit on day 3 from 14:00 for 90 minutes costing 36 dollars."
+      max_actions: 10
+      see:
+        - '(?i)Museum\s+Visit'
+        - '(?i)\b15:30\b'
+        - '(?i)(?:\$\s*)?\b100(?:\.00)?\b'
+        - '(?i)\b(?:4(?:\.0+)?\s*(?:hours?|hrs?|h)|240\s*(?:minutes?|mins?|m))\b'
+    - reload: true
+      see:
+        - '(?i)Lisbon\s+Spring'
+        - '(?i)Walking\s+Tour'
+        - '(?i)Museum\s+Visit'
+        - '(?i)(?:\$\s*)?\b100(?:\.00)?\b'
+
+- id: plan-hall-booking-wizard
+  prompt: |
+    Build a three-step event booking form for a community hall. Step 1 collects the event name, date and expected guests, with inline validation requiring a name and at least 5 guests before continuing. Step 2 chooses a room and add-ons. Room options are Oak Room at $180 and Cedar Hall at $260. Add-ons are a projector for $45 and catering at $12 per guest. Step 3 is a review showing the entered details, the computed total and a booking reference starting with BK-. Let me go back to earlier steps and edit my details without losing the other answers.
+  requirements:
+    - Three-step flow covers event details, room and add-ons, then a review
+    - Blocks advancing with missing or invalid details and shows a validation error
+    - Going back preserves other answers so details can be edited
+    - Review shows the computed total and a booking reference starting with BK-
+  expect: {bar: any}
+  workflow:
+    - goal: "Try to continue the booking with the form empty so the validation error appears."
+      max_actions: 2
+      see:
+        - '(?i)(?:please\s+(?:enter|provide|fill)|error|invalid|cannot\s+continue|missing)[^\n]{0,80}(?:name|guest|5|five)|(?:name|guest)[^\n]{0,50}(?:is\s+required|must\s+be\s+entered|missing|invalid)|(?:at\s+least\s+(?:5|five)\s+guests?\s+(?:is\s+)?required|must\s+(?:be\s+at\s+least|have)\s+(?:5|five))'
+      absent:
+        - '(?i)(?:projector|catering)'
+    - goal: "Enter Harvest Supper on 2030-10-12 for 24 guests and continue to room selection."
+      max_actions: 9
+      see:
+        - '(?i)cedar\s+hall'
+        - '(?i)projector'
+    - goal: "Choose Cedar Hall with the projector and catering, then continue to the review."
+      max_actions: 8
+      see:
+        - '(?i)Harvest\s+Supper'
+        - '(?i)(?:\$\s*)?\b593(?:\.00)?\b'
+        - '(?i)\bBK-[A-Z0-9-]+\b'
+    - goal: "Go back to the details step, change the guest count to 10, and return to the review."
+      max_actions: 12
+      see:
+        - '(?i)Harvest\s+Supper'
+        - '(?i)(?:\$\s*)?\b425(?:\.00)?\b'
+
+- id: plan-timezone-meeting
+  prompt: |
+    Build a meeting time planner using fixed UTC offsets: New York UTC-5, London UTC+0, Tokyo UTC+9 and Sydney UTC+11. Enter a date, a time and a reference city, and show the equivalent local time in every listed city in 24-hour format. Show the local date when it differs from the reference date, and label cities whose local time is outside 09:00-17:00 with an Outside hours badge.
+  followups:
+    - Also add Berlin at UTC+1 as a city option and include it in the comparison for every reference city.
+  requirements:
+    - Shows equivalent local times for all listed cities using the fixed offsets and 24-hour time
+    - Shows the local date when it differs from the reference date
+    - Labels cities outside 09:00-17:00 with an Outside hours badge
+    - Includes Berlin at UTC+1 in every comparison
+  expect: {bar: any}
+  workflow:
+    - goal: "Plan a meeting on 2031-01-15 at 09:15 in New York."
+      max_actions: 7
+      see:
+        - '(?i)\b14:15\b'
+        - '(?i)\b23:15\b'
+        - '(?i)\b0?1:15\b'
+        - '(?i)(?:Jan(?:uary)?\s+16|16\s+Jan(?:uary)?|2031-01-16)'
+        - '(?is)(?:Tokyo|Sydney).{0,140}outside\s+(?:business\s+)?hours|outside\s+(?:business\s+)?hours.{0,140}(?:Tokyo|Sydney)'
+    - goal: "Switch the reference city to Tokyo but keep 09:15 on the same date."
+      max_actions: 5
+      see:
+        - '(?i)\b19:15\b'
+        - '(?i)\b0?0:15\b'
+        - '(?i)\b11:15\b'
+        - '(?i)(?:Jan(?:uary)?\s+14|14\s+Jan(?:uary)?|2031-01-14)'
+    - goal: "Switch the reference city back to New York at 09:15 and check the Berlin row."
+      max_actions: 5
+      see:
+        - '(?i)Berlin'
+        - '(?i)\b15:15\b'
+
+- id: plan-class-timetable
+  prompt: |
+    Build a weekly class timetable. Add or edit a class with a name, weekday, start time, duration in minutes and room. Show each class in the correct weekday column with its computed end time in 24-hour format. Warn with a message naming the conflicting classes when two classes overlap, and show a conflict count that is 0 when clear. Also show the total scheduled time for the week in hours and minutes. Save the timetable between visits.
+  requirements:
+    - Classes appear under the correct weekday with a computed end time
+    - Overlapping classes show a conflict warning naming the clashing classes and update a conflict count
+    - Total weekly scheduled time updates as classes are added or moved
+    - The timetable survives a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Add Algebra II on Monday from 09:00 for 75 minutes in room B12."
+      max_actions: 9
+      see:
+        - '(?i)Algebra\s+II'
+        - '(?i)\b10:15\b'
+        - '(?i)\b1\s*(?:hours?|hrs?|h)\s*(?:and\s*)?15\s*(?:minutes?|mins?|m)\b'
+    - goal: "Add Chemistry Lab on Monday from 10:15 for 120 minutes in room C4."
+      max_actions: 9
+      see:
+        - '(?i)Chemistry\s+Lab'
+        - '(?i)\b12:15\b'
+        - '(?i)\b3\s*(?:hours?|hrs?|h)\s*(?:and\s*)?15\s*(?:minutes?|mins?|m)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+    - goal: "Add Robotics Club on Monday from 11:00 for 60 minutes in the Makerspace."
+      max_actions: 9
+      see:
+        - '(?i)Robotics\s+Club'
+        - '(?i)\b12:00\b'
+        - '(?i)\b4\s*(?:hours?|hrs?|h)\s*(?:and\s*)?15\s*(?:minutes?|mins?|m)\b'
+        - '(?i)(?:\b1\s+conflict\b|\bconflicts?\b[\s:–-]{0,24}\b1\b)'
+    - goal: "Move Robotics Club to Tuesday at 11:00 so it no longer conflicts."
+      max_actions: 9
+      see:
+        - '(?i)Robotics\s+Club'
+        - '(?i)\b4\s*(?:hours?|hrs?|h)\s*(?:and\s*)?15\s*(?:minutes?|mins?|m)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+    - reload: true
+      see:
+        - '(?i)Algebra\s+II'
+        - '(?i)Chemistry\s+Lab'
+        - '(?i)Robotics\s+Club'
+        - '(?i)\b4\s*(?:hours?|hrs?|h)\s*(?:and\s*)?15\s*(?:minutes?|mins?|m)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+
+- id: plan-datetime-interval
+  prompt: |
+    Build a date and time calculator. Enter a start date and time and an end date and time, and show the exact difference in days, hours and minutes. Also accept a duration of days, hours and minutes to add to the start, and show the resulting date and time. Use 24-hour times and ISO dates. Treat every day as 24 hours and ignore daylight saving changes.
+  requirements:
+    - Computes the difference between two date-times in days, hours and minutes
+    - Handles crossings of midnight, month and year boundaries correctly
+    - Adds a duration to the start date-time and shows the resulting ISO date and 24-hour time
+  expect: {bar: any}
+  workflow:
+    - goal: "Calculate the time between 2031-03-28 22:45 and 2031-03-31 01:15."
+      max_actions: 8
+      see:
+        - '(?i)(?:\b2\s+days?\b|\b2d\b)'
+        - '(?i)(?:\b2\s+(?:hours?|hrs?)\b|\b2h\b)'
+        - '(?i)(?:\b30\s+(?:minutes?|mins?)\b|\b30m\b)'
+    - goal: "Add 1 day, 5 hours and 40 minutes to the start date and time."
+      max_actions: 9
+      see:
+        - '(?i)\b2031-03-30(?:T|\b)'
+        - '(?i)(?:T|\b)0?4:25\b'
+    - goal: "Calculate the difference between 2031-12-31 23:30 and 2032-01-01 00:45 instead."
+      max_actions: 9
+      see:
+        - '(?i)(?:\b1\s+(?:hours?|hrs?)\b|\b1h\b)'
+        - '(?i)(?:\b15\s+(?:minutes?|mins?)\b|\b15m\b)'
+      absent:
+        - '(?i)(?:\b2\s+days?\b|\b2d\b)'
+
+- id: plan-packing-list
+  prompt: |
+    Build a trip packing list. Add items with a name, category, quantity and weight per item in grams. Group items by category, show each line weight, the total weight and the packed weight in grams, and show a packed count like 1 of 2 items packed. Let me check items off as packed. Keep the list and check-offs between visits.
+  followups:
+    - Add a button that clears only the packed items from the list.
+  requirements:
+    - Adds items with name, category, quantity and weight per item, grouped by category
+    - Shows each line weight, total weight and packed weight computed from quantity times weight
+    - Shows a packed count and checking items off updates packed weight
+    - Clear packed removes only packed items, and the remaining state survives a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Add Merino socks to Clothing, quantity 3, at 80 grams each."
+      max_actions: 8
+      see:
+        - '(?i)Merino\s+socks'
+        - '(?i)\bClothing\b'
+        - '(?i)\b240\s*(?:g|grams?)\b'
+    - goal: "Add Power bank to Electronics, quantity 2, at 210 grams each."
+      max_actions: 8
+      see:
+        - '(?i)Power\s+bank'
+        - '(?i)\bElectronics\b'
+        - '(?i)\b660\s*(?:g|grams?)\b'
+    - goal: "Check off Merino socks as packed."
+      max_actions: 3
+      see:
+        - '(?i)\b1\s*(?:of|/)\s*2\b'
+        - '(?is)packed.{0,60}240\s*(?:g|grams?)|240\s*(?:g|grams?).{0,60}packed'
+    - reload: true
+      see:
+        - '(?i)Merino\s+socks'
+        - '(?i)Power\s+bank'
+        - '(?i)\b660\s*(?:g|grams?)\b'
+        - '(?i)\b1\s*(?:of|/)\s*2\b'
+    - goal: "Use the clear packed button so only unpacked items remain."
+      max_actions: 4
+      see:
+        - '(?i)Power\s+bank'
+        - '(?i)\b420\s*(?:g|grams?)\b'
+        - '(?i)\b0\s*(?:of|/)\s*1\b'
+      absent:
+        - '(?i)Merino\s+socks'
+
+- id: plan-shift-rota
+  prompt: |
+    Build a weekly staff shift planner. Let me delete shifts. Add shifts with a staff name, weekday, start time, duration in hours (like 7.5) and show each shift's computed end time in 24-hour format. Show each person's total weekly hours as decimal hours like 7.5 h, each day's total coverage hours, and a conflict count that is 0 when clear. Flag overlapping shifts for the same person by increasing the conflict count. Keep the rota between visits.
+  requirements:
+    - Adds shifts with staff, weekday, start time and duration and shows computed end times
+    - Shows total weekly hours per person and total coverage hours per day
+    - Flags overlapping shifts for the same person with a conflict count, without flagging different people
+    - The rota survives a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Add Maya for Monday from 07:00 for 7.5 hours."
+      max_actions: 8
+      see:
+        - '(?i)\bMaya\b'
+        - '(?i)\b14:30\b'
+        - '(?i)\b7\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+    - goal: "Add another Maya shift on Monday from 12:00 for 1 hour."
+      max_actions: 8
+      see:
+        - '(?i)\b13:00\b'
+        - '(?i)\b8\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)(?:\b1\s+conflict\b|\bconflicts?\b[\s:–-]{0,24}\b1\b)'
+    - goal: "Delete the conflicting Maya shift that starts at 12:00."
+      max_actions: 4
+      see:
+        - '(?i)\b7\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+    - goal: "Add Jon on Monday from 09:00 for 8 hours, and add Maya on Monday from 14:30 for 4 hours."
+      max_actions: 14
+      see:
+        - '(?i)\bJon\b'
+        - '(?i)\b17:00\b'
+        - '(?i)\b18:30\b'
+        - '(?i)\b11\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)\b19\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+    - reload: true
+      see:
+        - '(?i)\bMaya\b'
+        - '(?i)\bJon\b'
+        - '(?i)\b11\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)\b19\.5\s*(?:h|hrs?|hours?)\b'
+        - '(?i)(?:\b0\s+conflicts?\b|\bconflicts?\b[\s:–-]{0,24}\b0\b)'
+
+- id: plan-calendar-events
+  prompt: |
+    Build a calendar event planner. Pick a day, add events with a title, start time and end time, and list that day's events in 24-hour time order with the count of events. When two events on the same day overlap, show a warning containing the word Conflict and naming the overlapping events. Let me delete events. Keep all events and the selected date between visits.
+  requirements:
+    - Adds events to the selected day with start and end times and shows the day's event count
+    - Shows a Conflict warning naming overlapping events, and removes it when the overlap is resolved
+    - Selecting another day shows only that day's events
+    - Saved events and the selected date survive a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Add Budget Review on 2032-02-29 from 10:00 to 11:30."
+      max_actions: 7
+      see:
+        - '(?i)Budget\s+Review'
+        - '(?i)\b10:00\b'
+        - '(?i)\b11:30\b'
+        - '(?i)\b1\s+event\b'
+    - goal: "Add Design Sync on the same day from 11:00 to 12:00."
+      max_actions: 7
+      see:
+        - '(?i)Design\s+Sync'
+        - '(?i)\b12:00\b'
+        - '(?i)\b2\s+events?\b'
+        - '(?is)\bconflict\b.{0,200}(?:Budget\s+Review|Design\s+Sync)|(?:Budget\s+Review|Design\s+Sync).{0,200}\bconflict\b'
+    - goal: "Delete Design Sync and add it again on the same day from 13:00 to 14:00."
+      max_actions: 11
+      see:
+        - '(?i)Design\s+Sync'
+        - '(?i)\b13:00\b'
+        - '(?i)\b14:00\b'
+        - '(?i)\b2\s+events?\b'
+      absent:
+        - '(?is)\bconflict\b.{0,200}(?:Budget\s+Review|Design\s+Sync)|(?:Budget\s+Review|Design\s+Sync).{0,200}\bconflict\b'
+    - goal: "Switch to 2032-03-01 and add Early Flight from 06:30 to 08:00."
+      max_actions: 11
+      see:
+        - '(?i)Early\s+Flight'
+        - '(?i)\b06:30\b'
+        - '(?i)\b08:00\b'
+        - '(?i)\b1\s+event\b'
+      absent:
+        - '(?i)Budget\s+Review'
+    - reload: true
+      see:
+        - '(?i)Early\s+Flight'
+        - '(?i)\b06:30\b'
+        - '(?i)\b1\s+event\b'
+      absent:
+        - '(?i)Budget\s+Review'
+
+- id: plan-roadtrip-leg
+  prompt: |
+    Build a road trip leg calculator. Enter distance in miles, average speed in mph, fuel efficiency in mpg, fuel price per gallon and an optional rest stop in minutes. Show driving time in hours and minutes, fuel needed in gallons, fuel cost, and total trip time including the rest stop.
+  requirements:
+    - Computes driving time from distance and speed in hours and minutes
+    - Computes fuel needed in gallons and fuel cost from distance, efficiency and price
+    - Adding rest stop minutes increases the total trip time
+  expect: {bar: any}
+  workflow:
+    - goal: "Calculate a 285 mile drive at 60 mph."
+      max_actions: 5
+      see:
+        - '(?i)(?:\b4\s*(?:hours?|hrs?|h)\s*(?:and\s*)?45\s*(?:minutes?|mins?|m)\b|\b4:45\b|\b4\.75\s*(?:hours?|hrs?|h)\b|\b285\s*(?:minutes?|mins?|m)\b)'
+    - goal: "Set fuel efficiency to 30 miles per gallon and fuel price to 4.20 dollars per gallon."
+      max_actions: 6
+      see:
+        - '(?i)\b9\.5(?:0)?\s*(?:gal(?:lons?)?|gals?)\b'
+        - '(?i)(?:\$\s*)?\b39\.9(?:0)?\b'
+    - goal: "Add a 35 minute rest stop."
+      max_actions: 4
+      see:
+        - '(?i)(?:\b5\s*(?:hours?|hrs?|h)\s*(?:and\s*)?20\s*(?:minutes?|mins?|m)\b|\b5:20\b|\b5\.33\s*(?:hours?|hrs?|h)\b|\b320\s*(?:minutes?|mins?|m)\b)'
+
+- id: plan-seating-plan
+  prompt: |
+    Build an event guest and table planner. Add tables with a name and seat capacity. Add guests with a name, party size, dietary note and assigned table. Show seats used out of capacity like 4 / 6 for each table. Flag any table with more guests than seats using an Over capacity warning. List guests by table and let me move a guest to another table. Keep tables and guests between visits.
+  requirements:
+    - Adds tables with capacities and guests with party size, dietary note and table assignment
+    - Shows seats used out of capacity per table and flags over-capacity tables
+    - Moving a guest updates both tables and clears the over-capacity warning
+    - Tables and guests survive a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Create table Maple with capacity 6 and table Birch with capacity 5."
+      max_actions: 10
+      see:
+        - '(?i)\bMaple\b'
+        - '(?i)\bBirch\b'
+        - '(?i)\b0\s*/\s*6\b'
+        - '(?i)\b0\s*/\s*5\b'
+    - goal: "Add Nora Patel, party of 4, vegetarian, at Maple and Eli Chen, party of 2, vegan, at Birch."
+      max_actions: 14
+      see:
+        - '(?i)Nora\s+Patel'
+        - '(?i)\b4\s*/\s*6\b'
+        - '(?i)Eli\s+Chen'
+        - '(?i)\b2\s*/\s*5\b'
+    - goal: "Add Sam Ortiz, party of 3, gluten-free, at Maple."
+      max_actions: 8
+      see:
+        - '(?i)Sam\s+Ortiz'
+        - '(?i)\b7\s*/\s*6\b'
+        - '(?is)\bMaple\b.{0,140}(?:over\s*[- ]?capacity|overfull|exceeds?\s+capacity|too\s+many)|(?:over\s*[- ]?capacity|overfull|exceeds?\s+capacity|too\s+many).{0,140}\bMaple\b'
+    - goal: "Move Sam Ortiz to Birch and confirm both tables are within capacity."
+      max_actions: 8
+      see:
+        - '(?i)Sam\s+Ortiz'
+        - '(?i)\b4\s*/\s*6\b'
+        - '(?i)\b5\s*/\s*5\b'
+      absent:
+        - '(?is)\bMaple\b.{0,140}(?:over\s*[- ]?capacity|overfull|exceeds?\s+capacity|too\s+many)|(?:over\s*[- ]?capacity|overfull|exceeds?\s+capacity|too\s+many).{0,140}\bMaple\b'
+    - reload: true
+      see:
+        - '(?i)Nora\s+Patel'
+        - '(?i)Eli\s+Chen'
+        - '(?i)Sam\s+Ortiz'
+        - '(?i)\b4\s*/\s*6\b'
+        - '(?i)\b5\s*/\s*5\b'
+      absent:
+        - '(?is)\bMaple\b.{0,140}(?:over\s*[- ]?capacity|overfull|exceeds?\s+capacity|too\s+many)|(?:over\s*[- ]?capacity|overfull|exceeds?\s+capacity|too\s+many).{0,140}\bMaple\b'
+
+- id: plan-event-milestones
+  prompt: |
+    Build an event milestone planner. Create an event with a name and event date displayed in ISO format. Add milestones with a title and due date. Show how many days before the event each milestone is due, sort milestones by due date, flag milestones due after the event, and show a completed count like 1 of 3 done. Let me mark milestones done. Keep everything between visits.
+  requirements:
+    - Creates an event and shows each milestone's number of days before the event
+    - Sorts milestones by due date and flags milestones due after the event
+    - Shows a completed count that updates when milestones are marked done
+    - Saved event, milestones and done state survive a reload
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: "Create an event called Product Launch on 2031-09-20."
+      max_actions: 5
+      see:
+        - '(?i)Product\s+Launch'
+        - '(?i)2031-09-20'
+    - goal: "Add the milestone Venue booked due 2031-06-01."
+      max_actions: 8
+      see:
+        - '(?i)Venue\s+booked'
+        - '(?i)\b111\s+days?\b'
+    - goal: "Add Demo ready due 2031-09-10 and Final invites due 2031-09-25."
+      max_actions: 14
+      see:
+        - '(?i)Demo\s+ready'
+        - '(?i)\b10\s+days?\b'
+        - '(?i)Final\s+invites'
+        - '(?i)(?:\bafter\s+(?:the\s+)?event\b|\b\d+\s+days?\s+(?:after|past)\b|\boverdue\b)'
+    - goal: "Mark Venue booked as done."
+      max_actions: 3
+      see:
+        - '(?i)\b1\s*(?:of|/)\s*3\b'
+    - reload: true
+      see:
+        - '(?i)Venue\s+booked'
+        - '(?i)Demo\s+ready'
+        - '(?i)Final\s+invites'
+        - '(?i)\b111\s+days?\b'
+        - '(?i)\b10\s+days?\b'
+        - '(?i)\b1\s*(?:of|/)\s*3\b'
+        - '(?i)(?:\bafter\s+(?:the\s+)?event\b|\b\d+\s+days?\s+(?:after|past)\b|\boverdue\b)'
+
+- id: plan-trip-registration-wizard
+  prompt: |
+    Build a three-step trip registration form. Step 1 collects full name and email and shows inline error messages for missing or invalid fields instead of browser popups. Step 2 shows both packages as choices (Day Trip at $75 per guest or Overnight at $160 per guest), a guest count, and an optional airport shuttle at $25 per guest. Step 3 is a review showing the email, a total price and a confirmation code starting with TRV-. Let me go back to step 1 and edit my details without losing the other answers.
+  followups:
+    - Show the package subtotal and the shuttle subtotal separately on the review.
+  requirements:
+    - Validates name and email with inline errors and blocks advancing until the email is valid
+    - Computes total price from package and shuttle per guest and shows separate package and shuttle subtotals
+    - Review shows the email and a confirmation code starting with TRV-
+    - Going back preserves other answers and updates the review after editing the email
+  expect: {bar: any}
+  workflow:
+    - goal: "Enter Jordan Blake with the malformed email jordan.blake and try to continue."
+      max_actions: 5
+      see:
+        - '(?i)(?:please\s+(?:enter|provide|use)|error|invalid|not\s+valid|is\s+required|must\s+(?:be|contain))[^\n]{0,70}(?:e-?mail|@)|(?:e-?mail|@)[^\n]{0,70}(?:invalid|not\s+valid|is\s+required|missing|must\s+(?:be|contain))'
+      absent:
+        - '(?i)(?:day\s+trip|overnight)'
+    - goal: "Fix the email to jordan.blake@example.org and continue to package selection."
+      max_actions: 6
+      see:
+        - '(?i)day\s+trip'
+        - '(?i)overnight'
+    - goal: "Choose Overnight for 2 guests with the airport shuttle and continue to the review."
+      max_actions: 9
+      see:
+        - 'jordan\.blake@example\.org'
+        - '(?i)(?:\$\s*)?\b320(?:\.00)?\b'
+        - '(?i)(?:\$\s*)?\b50(?:\.00)?\b'
+        - '(?i)(?:\$\s*)?\b370(?:\.00)?\b'
+        - '(?i)\bTRV-[A-Z0-9-]+\b'
+    - goal: "Go back to step 1, change the email to jordan.blake@example.net, and return to the review."
+      max_actions: 12
+      see:
+        - 'jordan\.blake@example\.net'
+        - '(?i)(?:\$\s*)?\b320(?:\.00)?\b'
+        - '(?i)(?:\$\s*)?\b370(?:\.00)?\b'
+        - '(?i)\bTRV-[A-Z0-9-]+\b'

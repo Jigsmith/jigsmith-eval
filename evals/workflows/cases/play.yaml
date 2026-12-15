@@ -1,0 +1,440 @@
+- id: play-flashcard-maker
+  prompt: >-
+    Build a flash card study tool. I can add cards with a question and an
+    answer, see one card at a time, flip it to reveal the answer, and move to
+    the next card. Start with an empty deck. Show which card I am viewing out of how many cards there
+    are. Save my deck between visits.
+  followups:
+    - >-
+      Also add a Known toggle for the current card and show how many cards are
+      marked known, keeping the saved cards and their known state.
+  requirements:
+    - Adding a card stores its question and shows the card with a progress count while keeping the answer hidden until flipped.
+    - Flipping reveals the answer; Known marks the card and updates the known count.
+    - The deck and known state survive a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: >-
+        Add a flash card with the question 'Which planet is famous for its rings?'
+        and the answer 'Saturn'.
+      max_actions: 6
+      see:
+        - '(?i)which planet is famous for its rings'
+        - '(?i)(1\s*(of|/)\s*1|1\s*card\b)'
+      absent:
+        - '(?i)\bSaturn\b'
+    - goal: Flip the card to reveal its answer.
+      see:
+        - '(?i)\bSaturn\b'
+    - reload: true
+      see:
+        - '(?i)(which planet is famous for its rings|Saturn)'
+        - '(?i)(1\s*(of|/)\s*1|1\s*card\b)'
+    - goal: Mark the saved card as Known, flipping it first if needed.
+      see:
+        - '(?i)(known\s*:?\s*1\b|\b1\s*(of|/)\s*1\s*known\b|\b1\s+known\b)'
+      max_actions: 4
+    - goal: >-
+        Add a second card asking 'Where is the largest desert?' with answer
+        'Antarctica', move to it, and reveal its answer.
+      max_actions: 8
+      see:
+        - '(?i)\bAntarctica\b'
+        - '(?i)(2\s*(of|/)\s*2|2\s*cards?\b)'
+
+- id: play-math-drill
+  prompt: >-
+    Build a multiplication practice drill for a chosen number from 2 to 12.
+    Start at 1 and move up in order, showing one problem at a time with a field
+    to type the answer and a Check button. Tell me whether the answer was
+    right or wrong, show the active table as 'Table: N', and track correct
+    answers and total attempts. Include a way to change the times table and
+    reset the score.
+  followups:
+    - >-
+      Let me retry the same problem after a wrong answer before moving on.
+      Save the current table and correct count between visits so they are
+      still shown after a reload.
+  requirements:
+    - Choosing a table presents its problems in order and checking an answer gives right or wrong feedback.
+    - A wrong answer can be retried on the same problem before advancing, and correct and attempted counts update.
+    - The active table and correct count survive a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: >-
+        Choose the 7 times table, submit 7 for the first problem, then submit
+        10 for the second problem.
+      max_actions: 10
+      see:
+        - '(?i)\b7\s*[×x*]\s*2\b'
+        - '(?im)(incorrect[!.]|^\s*incorrect\s*$|wrong[!.]|^\s*wrong\s*$|not quite|try again|incorrect answer|wrong answer)'
+        - '(?i)(attempts?\s*:?\s*2\b|\b2\s*attempts?\b)'
+    - goal: Retry the 7 × 2 problem with the correct answer 14.
+      max_actions: 4
+      see:
+        - '(?i)\b7\s*[×x*]\s*3\b'
+        - '(?i)((?:\bcorrect|score)\s*:?\s*2\b|\b2\s*correct\b)'
+    - reload: true
+      see:
+        - '(?i)table\s*:?\s*7\b'
+        - '(?i)((?:\bcorrect|score)\s*:?\s*2\b|\b2\s*correct\b)'
+    - goal: Change to the 9 times table and answer its first problem correctly with 9.
+      max_actions: 8
+      see:
+        - '(?i)table\s*:?\s*9\b'
+        - '(?i)\b9\s*[×x*]\s*2\b'
+
+- id: play-tower-of-hanoi
+  prompt: >-
+    Build an accessible Tower of Hanoi puzzle with three pegs labelled A, B
+    and C and a choice of 3 or 4 disks, starting with 3 disks. Show each peg's
+    stack as a single line of ordered numbers, for example 'A: 3 2 1', and show
+    a move count labelled Moves. Provide labelled controls to pick a source peg
+    and destination peg using the keyboard or mouse. Reject illegal moves with
+    a visible error message that names the peg and explains the problem, such
+    as 'Peg B is empty'. Include a Reset button and announce Solved when all
+    disks are on peg C.
+  requirements:
+    - Disks move between pegs and each peg's displayed stack updates.
+    - Illegal moves show an error naming the peg and do not increment Moves.
+    - Reset restores the starting arrangement and zero moves; solving announces Solved.
+  expect: {bar: any}
+  workflow:
+    - goal: Switch the puzzle to 4 disks.
+      see:
+        - '(?im)^\s*A\s*:\s*4[ \t,]+3[ \t,]+2[ \t,]+1\s*$'
+        - '(?i)moves?\s*:?\s*0\b'
+    - goal: Move the top disk from peg A to peg C.
+      see:
+        - '(?im)^\s*A\s*:\s*4[ \t,]+3[ \t,]+2\s*$'
+        - '(?im)^\s*C\s*:\s*1\s*$'
+        - '(?i)moves?\s*:?\s*1\b'
+    - goal: Try to move a disk from the empty peg B to peg A.
+      max_actions: 4
+      see:
+        - '(?i)(peg\s*B\b[^\n]{0,30}(empty|no\s+disk)|(empty|no\s+disk)[^\n]{0,30}peg\s*B\b)'
+        - '(?i)moves?\s*:?\s*1\b'
+    - goal: Reset the puzzle.
+      see:
+        - '(?im)^\s*A\s*:\s*4[ \t,]+3[ \t,]+2[ \t,]+1\s*$'
+        - '(?i)moves?\s*:?\s*0\b'
+
+- id: play-team-scoreboard
+  prompt: >-
+    Build a two-team scoreboard. Let me edit the home and away team names, and
+    show each team name as a heading with its score on the next line labelled
+    'Score: N'. Provide +1, +2 and +3 buttons and matching subtract controls
+    for each team, plus a Reset button. Save the team names and scores between
+    visits.
+  followups:
+    - >-
+      Add an Undo button that reverses the last score change even after a reload. Make Reset
+      clear both scores to 0 while keeping the team names.
+  requirements:
+    - Team names are shown as headings and scores appear with them; both survive a reload.
+    - Scoring controls adjust the correct team in either direction.
+    - Undo reverses the most recent score change, and Reset clears both scores while keeping the team names.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: >-
+        Rename the home team to 'Copper Kites' and the away team to 'Basalt
+        Owls', then give Copper Kites 4 points.
+      max_actions: 10
+      see:
+        - '(?i)Copper Kites\s*Score\s*:?\s*4\b'
+        - '(?i)Basalt Owls'
+    - goal: Give Basalt Owls 2 points.
+      max_actions: 3
+      see:
+        - '(?i)Basalt Owls\s*Score\s*:?\s*2\b'
+    - reload: true
+      see:
+        - '(?i)Copper Kites\s*Score\s*:?\s*4\b'
+        - '(?i)Basalt Owls\s*Score\s*:?\s*2\b'
+    - goal: Use Undo to reverse the last score change.
+      see:
+        - '(?i)Basalt Owls\s*Score\s*:?\s*0\b'
+        - '(?i)Copper Kites\s*Score\s*:?\s*4\b'
+      absent:
+        - '(?i)Basalt Owls\s*Score\s*:?\s*2\b'
+    - goal: Press Reset.
+      see:
+        - '(?i)Copper Kites\s*Score\s*:?\s*0\b'
+        - '(?i)Basalt Owls\s*Score\s*:?\s*0\b'
+
+- id: play-metronome-practice
+  prompt: >-
+    Build a metronome practice tool. Include a tempo number field in BPM
+    (default 120) with minus 5 and plus 5 buttons, a choice of 2/4 or 3/4 time,
+    and a Start/Stop button. Show the current tempo as a readout like '120 BPM',
+    the active time signature as 'Time: 2/4', a status line that says Playing
+    or Stopped, and which beat is active. Save the tempo and time signature
+    between visits.
+  followups:
+    - >-
+      Also add a Reset button that returns the tempo to 120 BPM and the time
+      signature to 2/4.
+  requirements:
+    - Tempo and time signature controls update the displayed readouts, and both survive a reload.
+    - Start and Stop toggle the status line between Playing and Stopped.
+    - Reset restores 120 BPM and 2/4 time.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Set the tempo to 132 BPM and choose 3/4 time.
+      max_actions: 6
+      see:
+        - '(?i)\b132\s*BPM\b'
+        - '(?i)(?:time|signature)\s*:?\s*3\s*/\s*4\b'
+    - reload: true
+      see:
+        - '(?i)\b132\s*BPM\b'
+        - '(?i)(?:time|signature)\s*:?\s*3\s*/\s*4\b'
+    - goal: Start the metronome.
+      see:
+        - '(?i)\bplaying\b'
+    - goal: Stop the metronome.
+      see:
+        - '(?i)\bstopped\b'
+    - goal: Press Reset to restore the default tempo and time signature.
+      see:
+        - '(?i)\b120\s*BPM\b'
+        - '(?i)(?:time|signature)\s*:?\s*2\s*/\s*4\b'
+
+- id: play-chord-explorer
+  prompt: >-
+    Build a chord practice tool where I choose a root note from C through B
+    and a chord type: major, minor or diminished. Show the selected chord name
+    and its note names in order, like 'C major: C E G', and provide a Play
+    button that sounds the chord using the Web Audio API.
+  requirements:
+    - Choosing a root note and chord type updates the chord name and notes.
+    - Major, minor and diminished chords show the correct note names for the selected root.
+    - A Play button sounds the chord through Web Audio without external network requests.
+  expect: {bar: any}
+  workflow:
+    - goal: Choose root E and a minor chord.
+      see:
+        - '(?i)\bE\s+minor\b'
+        - '(?i)\bE\b[\s,·/–-]+\bG\b[\s,·/–-]+\bB\b'
+    - goal: Choose root A and a diminished chord.
+      see:
+        - '(?i)(\bA\s+(?:diminished|dim)\b|\bA\s*°)'
+        - '(?i)\bA\b[\s,·/–-]+\bC\b[\s,·/–-]+(?:E♭|Eb|E\s*flat|D#)'
+    - goal: Choose root F and a major chord.
+      see:
+        - '(?i)\bF\s+major\b'
+        - '(?i)\bF\b[\s,·/–-]+\bA\b[\s,·/–-]+\bC\b'
+
+- id: play-word-scramble
+  prompt: >-
+    Build a two-player word scramble game. Player 1 enters a plain text secret word and
+    an optional hint and starts the scramble. Show the scrambled letters as
+    tiles without revealing the word order, and hide the secret word while
+    Player 2 guesses. Accept guesses in any case, show a clear correct or
+    incorrect message, count attempts, and offer a New puzzle button after a
+    correct guess.
+  requirements:
+    - Setup scrambles the word and hides the secret order while Player 2 guesses.
+    - Wrong guesses show incorrect feedback and increment attempts; correct guesses show success.
+    - Starting a new puzzle after solving resets the word and attempt count.
+  expect: {bar: any}
+  workflow:
+    - goal: >-
+        Set the secret word to 'lantern' with the hint 'A portable light',
+        then guess 'lanterns'.
+      max_actions: 8
+      see:
+        - '(?im)(incorrect[!.]|^\s*incorrect\s*$|wrong[!.]|^\s*wrong\s*$|not quite|try again|nope|incorrect answer|wrong answer)'
+        - '(?i)(attempts?\s*:?\s*1\b|\b1\s*attempt\b)'
+    - goal: Guess the word in uppercase as LANTERN.
+      max_actions: 4
+      see:
+        - '(?im)(\bcorrect[!.]|^\s*correct\s*$|that is correct|you got it|well done|congratulations|\bsolved\b)'
+        - '(?i)(attempts?\s*:?\s*2\b|\b2\s*attempts?\b)'
+    - goal: >-
+        Start a new puzzle with the secret word 'cobalt' and hint 'A blue
+        metal', then guess 'cobalt' correctly.
+      max_actions: 8
+      see:
+        - '(?im)(\bcorrect[!.]|^\s*correct\s*$|that is correct|you got it|well done|congratulations|\bsolved\b)'
+        - '(?i)(attempts?\s*:?\s*1\b|\b1\s*attempt\b)'
+
+- id: play-hangman-puzzle
+  prompt: >-
+    Build an accessible hangman puzzle. A host sets a secret word in a plain text field and adds a hint,
+    then the guesser uses labelled letter buttons or the keyboard to guess
+    letters. Show the current word pattern with underscores for unknown
+    letters (for example '_ _ _ _'), list wrong guesses, show remaining lives
+    starting from 6, and announce You win or Game over. Let the host start a
+    new word.
+  requirements:
+    - Setting a word and guessing a correct letter reveals it in the pattern without using a life.
+    - Wrong guesses are listed and reduce the remaining lives.
+    - Guessing all letters announces a win; the host can start a new word.
+  expect: {bar: any}
+  workflow:
+    - goal: >-
+        Set the secret word to 'quokka' with the hint 'Australian marsupial',
+        then guess the letter Q.
+      max_actions: 6
+      see:
+        - '(?i)\bQ(?:\s*_){5}\b'
+    - goal: Guess the wrong letter Z.
+      see:
+        - '(?i)(wrong|missed|incorrect)[^\n]{0,30}\bZ\b|\bZ\b[^\n]{0,30}(wrong|incorrect|missed)'
+        - '(?i)(lives?\s*:?\s*5\b|\b5\s*lives?\b)'
+    - goal: Guess the remaining letters to win the puzzle.
+      max_actions: 6
+      see:
+        - '(?i)(you win|you won|winner|puzzle solved|congratulations)\b'
+        - '(?i)Q\s*U\s*O\s*K\s*K\s*A'
+
+- id: play-plant-care
+  prompt: >-
+    Build a small plant care simulator with number inputs for water from 0 to
+    10, sunlight from 0 to 10 and temperature from 10 to 40 °C. Show the plant
+    status as exactly one of Thriving, Too dry, Too wet, Too cold, Too hot or
+    Wilting using these rules: water below 3 is Too dry; water above 8 is Too
+    wet; temperature below 15 is Too cold; temperature above 32 is Too hot;
+    sunlight below 3 or above 9 is Wilting; otherwise Thriving. Provide a Next
+    day button that increases a day counter starting at Day 0. Save the day,
+    inputs and status between visits.
+  requirements:
+    - Changing water, sunlight and temperature updates the status according to the stated rules.
+    - Next day advances the day counter starting from Day 0.
+    - The day, inputs and resulting status survive a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: >-
+        Set water to 1, sunlight to 6 and temperature to 22, then advance one
+        day.
+      max_actions: 8
+      see:
+        - '(?i)\bToo dry\b'
+        - '(?i)\bDay\s*:?\s*1\b'
+    - goal: Set water to 10 and temperature to 22, then advance one day.
+      max_actions: 8
+      see:
+        - '(?i)\bToo wet\b'
+        - '(?i)\bDay\s*:?\s*2\b'
+    - reload: true
+      see:
+        - '(?i)\bToo wet\b'
+        - '(?i)\bDay\s*:?\s*2\b'
+    - goal: >-
+        Set water to 5, sunlight to 6 and temperature to 22, then advance one
+        day.
+      max_actions: 8
+      see:
+        - '(?i)\bThriving\b'
+        - '(?i)\bDay\s*:?\s*3\b'
+    - goal: Set the temperature to 12 and advance one day.
+      max_actions: 6
+      see:
+        - '(?i)\bToo cold\b'
+        - '(?i)\bDay\s*:?\s*4\b'
+
+- id: play-water-tank
+  prompt: >-
+    Build a water tank simulator with a 20-litre capacity, starting empty. Show the current
+    level as 'Level: X L (Y%)', and provide Add 5 litres, Drain 5 litres and
+    Reset buttons. Never let the level go above 20 litres or below 0. Show a
+    visible Empty status at 0 litres and Full status at 20 litres. Keep the buttons active at the boundaries and show “Cannot drain” or “Cannot add” if a change would cross a limit. Reset
+    empties the tank.
+  requirements:
+    - Add and Drain update the displayed level in litres and percent.
+    - The level is clamped between 0 and 20 litres, showing Empty at 0 and Full at 20.
+    - Reset empties the tank.
+  expect: {bar: any}
+  workflow:
+    - goal: Add 15 litres to the tank.
+      max_actions: 4
+      see:
+        - '(?i)Level\s*:?\s*15\s*(?:L|litres?)\b'
+        - '(?i)\b75\s*%'
+    - goal: Drain 10 litres.
+      max_actions: 4
+      see:
+        - '(?i)Level\s*:?\s*5\s*(?:L|litres?)\b'
+        - '(?i)\b25\s*%'
+    - goal: Try to drain another 10 litres so the tank stops at empty.
+      max_actions: 4
+      see:
+        - '(?i)Level\s*:?\s*0\s*(?:L|litres?)\b'
+        - '(?i)\b0\s*%'
+        - '(?i)\bEmpty\b'
+        - '(?i)cannot drain'
+    - goal: >-
+        Add 5 litres four times, then try to add one more; the tank should
+        stay full.
+      max_actions: 8
+      see:
+        - '(?i)Level\s*:?\s*20\s*(?:L|litres?)\b'
+        - '(?i)\b100\s*%'
+        - '(?i)\bFull\b'
+        - '(?i)cannot add'
+    - goal: Press Reset.
+      see:
+        - '(?i)Level\s*:?\s*0\s*(?:L|litres?)\b'
+        - '(?i)\bEmpty\b'
+
+- id: play-spelling-trainer
+  prompt: >-
+    Build a spelling practice app. Let me enter a comma-separated list of
+    words and start a practice round in the order I entered. Show one word at a time using only its
+    length as a hint (for example '6 letters'), let me type a spelling and
+    check it, and show correct or incorrect feedback. After each check advance
+    to the next word. On a wrong answer show the correct spelling. Track
+    progress like 'Word 1 of 3', and at the end show a summary in the form
+    'Correct: X of Y' with a Practice again button.
+  requirements:
+    - Starting with a word list practices words in order and shows only a length hint.
+    - Correct and incorrect answers give feedback, advance progress, and wrong answers reveal the correct spelling.
+    - The final summary reports how many were correct out of the total.
+  expect: {bar: any}
+  workflow:
+    - goal: >-
+        Start a practice round with the words 'zephyr, quokka, nebula', then
+        spell 'zephyr' correctly.
+      max_actions: 6
+      see:
+        - '(?im)(\bcorrect[!.]|^\s*correct\s*$|well done|nice job|great job|\bright[!.]|^\s*right\s*$)'
+        - '(?i)Word\s*2\s*(?:of|/)\s*3\b'
+    - goal: Spell the next word incorrectly as 'quoka'.
+      max_actions: 4
+      see:
+        - '(?im)(incorrect[!.]|^\s*incorrect\s*$|wrong[!.]|^\s*wrong\s*$|not quite|try again|incorrect answer|wrong answer)'
+        - '(?i)\bquokka\b'
+        - '(?i)Word\s*3\s*(?:of|/)\s*3\b'
+    - goal: Spell the final word 'nebula' correctly to finish the round.
+      max_actions: 4
+      see:
+        - '(?i)Correct\s*:?\s*2\s*(?:of|/)\s*3\b'
+        - '(?i)(practice again|round complete|summary)\b'
+
+- id: play-lights-out
+  prompt: >-
+    Build an accessible 3x3 Lights Out puzzle that starts with all nine
+    lights on. Each cell is a button that visibly shows its row and column,
+    such as 'Row 1 Column 1', and whether it is On or Off. Pressing a light
+    toggles it and its orthogonal neighbours. Show a Move count, a Reset button
+    that restores all lights on, and announce Solved when every light is off.
+  requirements:
+    - The 3x3 grid starts all on and each cell visibly shows its position and On or Off state.
+    - Pressing a cell toggles it and its orthogonal neighbours and increments Move count.
+    - Reset restores all lights on with zero moves; solving announces Solved.
+  expect: {bar: any}
+  workflow:
+    - goal: Press Row 1 Column 1.
+      see:
+        - '(?i)Row\s*1\s*Column\s*1[\s:–,-]*\bOff\b'
+        - '(?i)moves?\s*:?\s*1\b'
+    - goal: Press Row 1 Column 3, Row 2 Column 2, Row 3 Column 1 and Row 3 Column 3.
+      max_actions: 6
+      see:
+        - '(?i)\bSolved\b'
+        - '(?i)moves?\s*:?\s*5\b'
+    - goal: Reset the puzzle.
+      see:
+        - '(?i)moves?\s*:?\s*0\b'
+        - '(?i)Row\s*1\s*Column\s*1[\s:–,-]*\bOn\b'

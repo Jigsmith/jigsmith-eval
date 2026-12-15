@@ -39,8 +39,9 @@ type Options struct {
 	Env func(string) string
 	Log io.Writer
 
-	// judge replaces the configured judge; tests use it.
-	judge judge
+	// Tests can supply offline substitutes for the model calls.
+	judge  judge
+	player navigator
 }
 
 // RunSuite executes every (variant, case, repetition) of the suite and writes the
@@ -56,6 +57,10 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	if opt.Parallel <= 0 {
 		opt.Parallel = 2
 	}
+	required := s.hasWorkflows()
+	if required && opt.Chromium == "off" {
+		return nil, errors.New("workflow cases require Chromium")
+	}
 	reps := s.Defaults.Repetitions
 	if opt.Repetitions > 0 {
 		reps = opt.Repetitions
@@ -64,7 +69,7 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pi binary %q not found: %w", opt.PiBin, err)
 	}
-	// Both the agent and judge run Pi from a fresh working directory.
+	// Every model runs Pi from a fresh working directory.
 	opt.PiBin, err = filepath.Abs(pi)
 	if err != nil {
 		return nil, err
@@ -77,6 +82,10 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 		return nil, err
 	}
 	if err := opt.prepare(ctx); err != nil {
+		return nil, err
+	}
+	player, err := s.workflowPlayer(opt)
+	if err != nil {
 		return nil, err
 	}
 	serverLog, err := os.OpenFile(filepath.Join(outDir, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
@@ -128,8 +137,14 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	var br *browser
 	if opt.Chromium != "off" {
 		if bin := FindChromium(opt.Chromium); bin == "" {
+			if required {
+				return nil, errors.New("workflow cases require Chromium (set -chromium or CHROMIUM_BIN)")
+			}
 			_, _ = fmt.Fprintln(opt.Log, "no Chromium found: skipping the browser pass (set -chromium or CHROMIUM_BIN)")
 		} else if br, err = newBrowser(bin); err != nil {
+			if required {
+				return nil, fmt.Errorf("workflow browser unavailable: %w", err)
+			}
 			if opt.Chromium != "" {
 				return nil, fmt.Errorf("browser unavailable (use -chromium off to disable rendering): %w", err)
 			}
@@ -140,6 +155,7 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 		}
 	}
 
+	grading := evaluators{br, player, j, s}
 	type job struct {
 		v   Variant
 		c   Case
@@ -169,10 +185,12 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 			defer wg.Done()
 			for i := range queue {
 				jb := jobs[i]
-				r, err := runOne(ctx, harnesses[jb.v.Name], jb.c, jb.rep, outDir, br, j, s.Judge)
+				r, err := grading.runOne(ctx, harnesses[jb.v.Name], jb.c, jb.rep, outDir)
 				if err != nil {
 					r.Error = err.Error()
 					writeErrors[i] = err
+				} else if r.Journey != nil && r.Journey.Error != "" {
+					writeErrors[i] = fmt.Errorf("%s/%s: workflow evaluation failed: %s", r.Variant, r.Case, r.Journey.Error)
 				}
 				runs[i] = r
 				logMu.Lock()
@@ -199,8 +217,15 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	return res, errors.Join(ctx.Err(), errors.Join(writeErrors...), WriteResults(outDir, res))
 }
 
+type evaluators struct {
+	br     *browser
+	player navigator
+	judge  judge
+	suite  *Suite
+}
+
 // runOne runs and scores one conversation, writing its files as it goes.
-func runOne(ctx context.Context, h *harness, c Case, rep int, outDir string, br *browser, j judge, judging *Judging) (r *Run, writeErr error) {
+func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, outDir string) (r *Run, writeErr error) {
 	rel := filepath.Join("runs", h.variant.Name, c.ID, fmt.Sprintf("r%d", rep))
 	dir := filepath.Join(outDir, rel)
 	r = &Run{Variant: h.variant.Name, Case: c.ID, Repetition: rep, Dir: filepath.ToSlash(rel), StartedAt: time.Now().UTC()}
@@ -213,6 +238,9 @@ func runOne(ctx context.Context, h *harness, c Case, rep int, outDir string, br 
 		}
 	}()
 
+	if len(c.Workflow) > 0 {
+		r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Failure: "no artifact to exercise"}
+	}
 	conv, err := h.converse(ctx, c)
 	r.Duration = time.Since(r.StartedAt).Seconds()
 	if conv != nil {
@@ -231,10 +259,23 @@ func runOne(ctx context.Context, h *harness, c Case, rep int, outDir string, br 
 
 	r.Checks = runChecks(c, conv)
 	r.Consistency = measureConsistency(parseDocument(conv.Source))
+	e.assess(ctx, c, outDir, r)
+	return r, nil
+}
 
+// assess grades the saved export in the browser before asking the judge.
+func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
+	br, j, judging := e.br, e.judge, e.suite.Judge
+	dir := filepath.Join(outDir, r.Dir)
 	var shots []string
 	if br != nil {
-		r.Browser = br.render(ctx, outDir, rel, r.HasWidget)
+		r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
+		if len(c.Workflow) > 0 {
+			r.Journey = br.play(ctx, c, dir, e.player)
+			r.Journey.Player = e.suite.Player
+			r.Browser.Errors = append(r.Browser.Errors, r.Journey.Errors...)
+			r.Checks = append(r.Checks, r.Journey.check())
+		}
 		r.Checks = append(r.Checks, browserChecks(r.Browser)...)
 		for _, s := range r.Browser.Shots {
 			if !strings.HasPrefix(s.Name, "widget") {
@@ -242,17 +283,19 @@ func runOne(ctx context.Context, h *harness, c Case, rep int, outDir string, br 
 			}
 		}
 	}
-	if j != nil {
+	if j != nil && (r.Journey == nil || r.Journey.Error == "") {
+		if r.Journey != nil {
+			shots = append(shots, r.Journey.evidence(dir)...)
+		}
 		if judging != nil && judging.Screenshots != nil && !*judging.Screenshots {
 			shots = nil
 		}
-		in := judgeInput{Case: c, Reply: conv.Reply, SourceFile: filepath.Join(dir, "artifact.html"), Screenshots: shots}
+		in := judgeInput{Case: c, Reply: r.Reply, Journey: r.Journey, SourceFile: filepath.Join(dir, "artifact.html"), Screenshots: shots}
 		if r.HasWidget {
 			in.WidgetFile = filepath.Join(dir, "widget.html")
 		}
 		r.Judgement = j.Judge(ctx, in)
 	}
-	return r, nil
 }
 
 func runLine(r *Run) string {
@@ -263,6 +306,12 @@ func runLine(r *Run) string {
 	line := fmt.Sprintf("%s — %.0fs, %d tool call(s), $%.4f", head, r.Duration, r.Process.TotalToolCalls(), r.Process.CostUSD)
 	if rate := r.CheckRate(); rate >= 0 {
 		line += fmt.Sprintf(", checks %.0f%%", rate*100)
+	}
+	if w := r.Journey; w != nil {
+		line += fmt.Sprintf(", workflow %d/%d (%d actions, $%.4f)", w.Completed, w.Total, len(w.Attempts), w.CostUSD)
+		if !w.Passed {
+			line += " failed: " + w.check().Detail
+		}
 	}
 	if r.Judgement != nil {
 		if r.Judgement.Error != "" {

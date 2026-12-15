@@ -1,0 +1,16 @@
+- id: station-tally
+  prompt: Build a boarding counter. Show the number of passengers as a standalone number, starting at zero. I need to count people boarding or leaving and reset between trips. Save the count between visits.
+  requirements:
+    - Counting in either direction updates the large number immediately.
+    - The current count survives a reload.
+    - Reset returns to zero.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Count two passengers boarding.
+      see: ['(?m)^2$']
+    - reload: true
+      see: ['(?m)^2$']
+    - goal: One passenger leaves. Update the tally.
+      see: ['(?m)^1$']
+    - goal: Reset for the next trip.
+      see: ['(?m)^0$']

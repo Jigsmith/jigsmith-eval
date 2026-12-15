@@ -26,6 +26,7 @@ type Judgement struct {
 	Overall float64 `json:"overall"`
 	// RequirementsMet is the share of requirements met, or -1 with none.
 	RequirementsMet float64 `json:"requirements_met"`
+	Calls           int     `json:"calls,omitempty"`
 	CostUSD         float64 `json:"cost_usd"`
 	Error           string  `json:"error,omitempty"`
 	// Raw keeps the judge's reply when it could not be parsed.
@@ -49,6 +50,11 @@ type RequirementVerdict struct {
 // Dimensions the judge grades, in report order.
 var judgeDimensions = []string{"prompt_adherence", "functionality", "ui_consistency", "visual_quality"}
 
+var workflowDimensions = append(judgeDimensions, "interaction_quality")
+
+//go:embed prompts/interaction.md
+var interactionRubric string
+
 //go:embed prompts/judge_rubric.md
 var promptFS embed.FS
 
@@ -64,6 +70,7 @@ type judgeInput struct {
 	Reply       string
 	SourceFile  string
 	WidgetFile  string // empty when the artifact has no widget
+	Journey     *Journey
 	Screenshots []string
 }
 
@@ -95,16 +102,23 @@ func newPiJudge(opt Options, s *Suite) (*piJudge, error) {
 	if standard := opt.info.ProviderEnv[cfg.Provider]; standard != "" {
 		keyEnv = standard
 	}
-	rubric, err := promptFS.ReadFile("prompts/judge_rubric.md")
+	rubric, err := s.judgeRubric()
 	if err != nil {
 		return nil, err
 	}
-	if cfg.RubricFile != "" {
-		if rubric, err = os.ReadFile(s.Path(cfg.RubricFile)); err != nil {
-			return nil, fmt.Errorf("judge rubric: %w", err)
-		}
-	}
+
 	return &piJudge{piCall{piBin: opt.PiBin, cfg: cfg, apiKey: key, keyEnv: keyEnv, system: string(rubric)}}, nil
+}
+
+func (s *Suite) judgeRubric() ([]byte, error) {
+	if s.Judge.RubricFile == "" {
+		return promptFS.ReadFile("prompts/judge_rubric.md")
+	}
+	b, err := os.ReadFile(s.Path(s.Judge.RubricFile))
+	if err != nil {
+		return nil, fmt.Errorf("judge rubric: %w", err)
+	}
+	return b, nil
 }
 
 func (j *piJudge) Judge(ctx context.Context, in judgeInput) *Judgement {
@@ -113,20 +127,46 @@ func (j *piJudge) Judge(ctx context.Context, in judgeInput) *Judgement {
 	if in.WidgetFile != "" {
 		files = append(files, in.WidgetFile)
 	}
-	text, cost, err := j.text(ctx, judgeMessage(in), append(files, in.Screenshots...))
-	out.CostUSD = cost
-	if err != nil {
-		out.Error = "judge failed: " + err.Error()
-		return out
+	call, dimensions := j.piCall, judgeDimensions
+	if in.Journey != nil {
+		call.system = workflowRubric(call.system)
+		dimensions = workflowDimensions
 	}
-	if err := parseJudgement(text, in.Case.Requirements, out); err != nil {
-		out.Error = err.Error()
-		out.Raw = text
+	files = append(files, in.Screenshots...)
+	message := judgeMessage(in)
+	for {
+		text, cost, err := call.text(ctx, message, files)
+		out.CostUSD += cost
+		out.Calls++
+		if err != nil {
+			out.Error = "judge failed: " + err.Error()
+			return out
+		}
+		err = parseScores(text, in.Case.Requirements, dimensions, out)
+		if err == nil {
+			return out
+		}
+		if in.Journey == nil || out.Calls >= 2 || ctx.Err() != nil {
+			out.Error, out.Raw = err.Error(), text
+			return out
+		}
+		// Retry a malformed workflow grade once. Never infer a missing score
+		// or carry partial scores into the next response.
+		out = &Judgement{Model: out.Model, CostUSD: out.CostUSD, Calls: out.Calls}
+		call.system += "\nYour previous grade was malformed. Return one valid JSON object with all five scores, requirements and summary."
 	}
-	return out
 }
 
-// text runs a single isolated, tool-free model call for grading or mutation.
+func workflowRubric(base string) string {
+	// Keep the example response and the parser in sync. Custom rubrics
+	// without the built-in example still receive the extra instructions.
+	base = strings.Replace(base, "Grade four dimensions", "Grade five dimensions", 1)
+	base = strings.Replace(base, `"visual_quality":{"score":4,"reason":"..."},`,
+		`"visual_quality":{"score":4,"reason":"..."},"interaction_quality":{"score":3,"reason":"..."},`, 1)
+	return base + "\n\n" + interactionRubric
+}
+
+// text runs a single isolated, tool-free model call.
 func (p piCall) text(ctx context.Context, message string, files []string) (string, float64, error) {
 	cfg := p.cfg
 	home, err := os.MkdirTemp("", "exhibit-eval-pi-*")
@@ -208,6 +248,10 @@ func judgeMessage(in judgeInput) string {
 	} else {
 		b.WriteString(" No screenshots are available.")
 	}
+	if in.Journey != nil {
+		b.WriteString("\n\nIndependent browser observations\n")
+		b.WriteString(in.Journey.judgeEvidence(in.Case.Workflow))
+	}
 	b.WriteString("\n\nThe agent's final reply to the person:\n\n")
 	if strings.TrimSpace(in.Reply) == "" {
 		b.WriteString("(no reply)")
@@ -256,6 +300,10 @@ func lastAssistantText(stream []byte) (text string, cost float64, providerErr st
 // from the first "{" to the last "}", so a reply wrapped in a code fence or a
 // sentence still parses.
 func parseJudgement(text string, requirements []string, out *Judgement) error {
+	return parseScores(text, requirements, judgeDimensions, out)
+}
+
+func parseScores(text string, requirements, dimensions []string, out *Judgement) error {
 	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
 	if start < 0 || end <= start {
 		return errors.New("the judge did not reply with a JSON object")
@@ -265,7 +313,7 @@ func parseJudgement(text string, requirements []string, out *Judgement) error {
 		return fmt.Errorf("the judge's JSON did not parse: %w", err)
 	}
 	total := 0
-	for _, name := range judgeDimensions {
+	for _, name := range dimensions {
 		var d struct {
 			Score  float64 `json:"score"`
 			Reason string  `json:"reason"`
@@ -277,7 +325,7 @@ func parseJudgement(text string, requirements []string, out *Judgement) error {
 		out.Dimensions = append(out.Dimensions, Dimension{Name: name, Score: score, Reason: d.Reason})
 		total += score
 	}
-	out.Overall = math.Round(float64(total-len(judgeDimensions))/float64(4*len(judgeDimensions))*1000) / 1000
+	out.Overall = math.Round(float64(total-len(dimensions))/float64(4*len(dimensions))*1000) / 1000
 	_ = json.Unmarshal(raw["requirements"], &out.Requirements)
 	_ = json.Unmarshal(raw["summary"], &out.Summary)
 

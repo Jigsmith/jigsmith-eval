@@ -89,8 +89,8 @@ func run(args []string, evolve bool) error {
 	parallel := fs.Int("parallel", 2, "conversations to run at once")
 	adapter := fs.String("adapter", envOr("EXHIBIT_EVAL_ADAPTER", "exhibit-eval-adapter"), "local Exhibit adapter executable")
 	piBin := fs.String("pi", envOr("PI_BIN", "pi"), "pi executable (the version pinned by Exhibit)")
-	chromium := fs.String("chromium", "", `headless Chromium for screenshots: a path, or "off" (default: find one)`)
-	noJudge := fs.Bool("no-judge", false, "skip the model judge")
+	chromium := fs.String("chromium", "", `path to Chromium (auto-detected by default, "off" allowed without workflow cases)`)
+	noJudge := fs.Bool("no-judge", false, "skip the model judge and keep required workflow players")
 	envFile := fs.String("env-file", "", "KEY=VALUE file of API keys, read without putting keys on the command line")
 	keepWork := fs.Bool("keep-work", false, "keep each variant's database and blobs under <results>/.work")
 	_ = fs.Parse(args)
@@ -139,6 +139,9 @@ func run(args []string, evolve bool) error {
 	}
 	res, err := agenteval.RunSuite(ctx, suite, opt)
 	if err != nil {
+		if res != nil {
+			return fmt.Errorf("run incomplete (output in %s): %w", *out, err)
+		}
 		return err
 	}
 	fmt.Print(agenteval.Summarize(res).Markdown())
@@ -203,7 +206,13 @@ func list(args []string) error {
 		if c.Seed != nil {
 			seed = " seed=" + c.Seed.Source
 		}
+		if len(c.Workflow) > 0 {
+			seed += fmt.Sprintf(" steps=%d", len(c.Workflow))
+		}
 		fmt.Printf("  %-24s bar=%s followups=%d requirements=%d%s\n", c.ID, c.Expect.Bar, len(c.Followups), len(c.Requirements), seed)
+	}
+	if s.Player != nil {
+		fmt.Printf("\nplayer: %s/%s\n", s.Player.Provider, s.Player.Model)
 	}
 	if s.Judge != nil {
 		fmt.Printf("\njudge: %s/%s\n", s.Judge.Provider, s.Judge.Model)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -97,6 +98,9 @@ func newBrowser(binary string) (*browser, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(binary),
 		chromedp.Flag("hide-scrollbars", true),
+		// Workflows pause virtual time between actions. Finish painting even
+		// when the compositor is waiting for another animation frame.
+		chromedp.Flag("run-all-compositor-stages-before-draw", true),
 	)
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
 	root, cancelRoot := chromedp.NewContext(allocCtx)
@@ -187,59 +191,14 @@ const pageProbe = `(() => {
 })()`
 
 func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp viewport, errs set) (measured, error) {
-	// Never serve the results tree. Other runs, agent scratch files and logs
-	// must be inaccessible to scripts in the page being measured.
-	page := filepath.Join(resultsDir, runDir, file)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/favicon.ico" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if r.URL.Path != "/"+file {
-			http.NotFound(w, r)
-			return
-		}
-		http.ServeFile(w, r, page)
-	}))
+	server := artifactServer(resultsDir, runDir, file)
 	defer server.Close()
 	tab, cancel := chromedp.NewContext(b.root, chromedp.WithNewBrowserContext())
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 
-	// Subscribe before navigating so no message from startup is lost. The
-	// subscription buffers; a goroutine drains it until the tab closes.
-	messages := chromedp.Console(tab)
-	var mu sync.Mutex
-	var seen []string
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		for m, err := range messages {
-			if err != nil {
-				return
-			}
-			if m.Type != chromedp.ConsoleError && m.Type != chromedp.ConsoleException {
-				continue
-			}
-			text := firstLine(m.Text)
-			if m.Source == "network" && m.URL != "" && !strings.Contains(text, m.URL) {
-				text += " " + m.URL
-			}
-			mu.Lock()
-			seen = append(seen, string(m.Type)+": "+text)
-			mu.Unlock()
-		}
-	}()
-	defer func() {
-		cancel()
-		<-drained
-		mu.Lock()
-		for _, m := range seen {
-			errs.add(m)
-		}
-		mu.Unlock()
-	}()
+	defer watchErrors(tab, cancel, errs, nil)()
 
 	scheme := "light"
 	if vp.dark {
@@ -329,4 +288,63 @@ func browserChecks(p *BrowserPass) []Check {
 		out = append(out, pass("dark_mode_renders", p.LightBackground+" → "+p.DarkBackground))
 	}
 	return out
+}
+
+func artifactServer(resultsDir, runDir, file string) *httptest.Server {
+	// Never serve the results tree. Other runs, agent scratch files and logs
+	// must be inaccessible to scripts in the page being measured.
+	page := filepath.Join(resultsDir, runDir, file)
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/favicon.ico" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/empty" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<!doctype html><title>Setup</title>"))
+			return
+		}
+		if r.URL.Path != "/"+file {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, page)
+	}))
+}
+
+func watchErrors(tab context.Context, cancel context.CancelFunc, errs set, action *atomic.Int32) func() {
+	// Subscribe before navigating so no message from startup is lost. The
+	// subscription buffers; a goroutine drains it until the tab closes.
+	messages := chromedp.Console(tab)
+	seen := set{}
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		for m, err := range messages {
+			if err != nil {
+				return
+			}
+			if m.Type != chromedp.ConsoleError && m.Type != chromedp.ConsoleException {
+				continue
+			}
+			text := firstLine(m.Text)
+			if m.Source == "network" && m.URL != "" && !strings.Contains(text, m.URL) {
+				text += " " + m.URL
+			}
+			if len(seen) < 20 {
+				message := string(m.Type) + ": " + clip(text, 500)
+				if action != nil {
+					message = fmt.Sprintf("after action %d: %s", action.Load(), message)
+				}
+				seen.add(message)
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-drained
+		for m := range seen {
+			errs.add(m)
+		}
+	}
 }

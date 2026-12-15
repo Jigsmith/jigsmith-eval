@@ -1,0 +1,383 @@
+- id: math-tip-split
+  prompt: |
+    Build a tip splitter for a restaurant bill. Let me enter the bill amount, the tip percentage, and the number of people. Show the tip amount, the total with tip, each person's share of the bill before tip, and each person's total share. Round every money amount to two decimals and update all amounts whenever an input changes.
+  requirements:
+    - Accepts a bill amount, a tip percentage, and a party size.
+    - Shows the tip amount and the total with tip, rounded to two decimals.
+    - Shows both each person's share before tip and each person's total share.
+    - Updates every result when the tip percentage or party size changes.
+  expect: {bar: any}
+  workflow:
+    - goal: Split a 187.40 bill with an 18% tip among 5 people.
+      see:
+        - '\$?\b33\.73\b'
+        - '\$?\b221\.13\b'
+        - '\$?\b37\.48\b'
+        - '\$?\b44\.23\b'
+      max_actions: 10
+    - goal: Keep the same bill and people, but change the tip to 20%.
+      see:
+        - '\$?\b37\.48\b'
+        - '\$?\b224\.88\b'
+        - '\$?\b44\.98\b'
+      absent:
+        - '\$?\b33\.73\b'
+        - '\$?\b221\.13\b'
+    - goal: Keep the 20% tip and change the party from 5 people to 4 people.
+      see:
+        - '\$?\b46\.85\b'
+        - '\$?\b56\.22\b'
+      absent:
+        - '\$?\b44\.98\b'
+
+- id: math-recipe-scale
+  prompt: |
+    Build a recipe scaler. I enter the recipe's original serving count, the serving count I want, and one ingredient with its amount and unit. Show the original amount and the scaled amount together in a separate summary. Save the current recipe automatically so it is still there after a reload.
+  followups:
+    - 'Also show the scaling factor as an exact decimal: the target servings divided by the original servings.'
+  requirements:
+    - Scales the ingredient amount accurately when the target servings change.
+    - Shows the original amount and the scaled amount clearly.
+    - Shows the exact decimal scaling factor.
+    - Remembers the recipe, its amounts, and the factor after a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Enter a recipe for 8 servings that uses 480 g of flour, then change the target to 6 servings.
+      see:
+        - '\b480(?:\.0+)?\b'
+        - '\b360(?:\.0+)?\b'
+        - '\b0\.75\b'
+      max_actions: 12
+    - reload: true
+      see:
+        - '\b480(?:\.0+)?\b'
+        - '\b360(?:\.0+)?\b'
+        - '\b0\.75\b'
+    - goal: Change the target serving count to 15.
+      see:
+        - '\b900(?:\.0+)?\b'
+        - '\b1\.875\b'
+      absent:
+        - '\b360(?:\.0+)?\b'
+
+- id: math-length-convert
+  prompt: |
+    Build a length converter with a value field and from/to unit selectors covering kilometres, metres, miles, and feet. Show the converted result rounded to two decimals, plus a summary listing all four equivalent units.
+  followups:
+    - Also add a Swap button that reverses the from and to units without changing the input value and immediately updates the result.
+  requirements:
+    - Converts between kilometres, metres, miles, and feet.
+    - Shows the converted result rounded to two decimals.
+    - Shows all four equivalent values together in a summary.
+    - The Swap button reverses the units and updates the result.
+  expect: {bar: any}
+  workflow:
+    - goal: Convert 5 kilometres to miles.
+      see:
+        - '\b3\.11\b'
+        - '(?i)\b16,?404\.20?\b'
+        - '\b5,?000(?:\.0+)?\b'
+      max_actions: 12
+    - goal: Change the value to 10.5 kilometres, keeping kilometres to miles.
+      see:
+        - '\b6\.52\b'
+        - '\b10,?500(?:\.0+)?\b'
+      absent:
+        - '\b3\.11\b'
+    - goal: Use the Swap button so the same 10.5 is converted from miles to kilometres.
+      see:
+        - '\b16\.90?\b'
+        - '(?i)\b16,?898\.11\b'
+        - '(?i)\b55,?440(?:\.0+)?\b'
+      absent:
+        - '\b6\.52\b'
+
+- id: math-compound-interest
+  prompt: |
+    Build a compound interest calculator with inputs for starting amount, monthly contribution, annual interest rate, and years. Assume interest compounds monthly and each contribution is added at the end of the month. Show the final balance, total contributions including the starting amount, and total interest, rounded to two decimals.
+  requirements:
+    - Accepts a starting amount, monthly contribution, annual rate, and number of years.
+    - Uses monthly compounding with contributions added at the end of each month.
+    - Shows the final balance and total contributions, rounded to two decimals.
+    - Shows total interest and updates the results when an input changes.
+  expect: {bar: any}
+  workflow:
+    - goal: Calculate growth for a 12,500 starting amount with a 230 monthly contribution at 5% annual interest for 10 years.
+      see:
+        - '\$?\b56,?302\.54\b'
+        - '\$?\b40,?100(?:\.00)?\b'
+        - '\$?\b16,?202\.54\b'
+      max_actions: 12
+    - goal: Change the term to 20 years, keeping the other inputs the same.
+      see:
+        - '\$?\b128,?445\.75\b'
+        - '\$?\b67,?700(?:\.00)?\b'
+        - '\$?\b60,?745\.75\b'
+      absent:
+        - '\$?\b56,?302\.54\b'
+        - '\$?\b16,?202\.54\b'
+
+- id: math-csv-stats
+  prompt: |
+    Build a CSV column statistics tool. I paste CSV text with a header row and choose a numeric column by its header name. Show the row count, sum, average, minimum, and maximum for that column in a clearly labelled summary, updating when the pasted data changes.
+  requirements:
+    - Accepts pasted CSV text with a header row.
+    - Lets me choose a numeric column by header name.
+    - Shows the row count, sum, average, minimum, and maximum.
+    - Updates the summary when the CSV changes.
+  expect: {bar: any}
+  workflow:
+    - goal: Paste a CSV with header item,score and rows alpha,17; bravo,23; charlie,9; delta,31, then summarise the score column.
+      see:
+        - '(?i)(?:(?:row\s*count|count|rows)[\s\S]{0,24}\b4\b|\b4\b[\s\S]{0,24}(?:rows|row\s*count))'
+        - '(?i)(?:(?:sum|total)[\s\S]{0,24}\b80(?:\.0+)?\b|\b80(?:\.0+)?\b[\s\S]{0,24}(?:sum|total))'
+        - '(?i)(?:(?:average|mean)[\s\S]{0,24}\b20(?:\.0+)?\b|\b20(?:\.0+)?\b[\s\S]{0,24}(?:average|mean))'
+        - '(?i)(?:(?:min(?:imum)?)[\s\S]{0,24}\b9(?:\.0+)?\b|\b9(?:\.0+)?\b[\s\S]{0,24}min(?:imum)?)'
+        - '(?i)(?:(?:max(?:imum)?)[\s\S]{0,24}\b31(?:\.0+)?\b|\b31(?:\.0+)?\b[\s\S]{0,24}max(?:imum)?)'
+      max_actions: 12
+    - goal: Add a row echo,41 to the CSV and update the score summary.
+      see:
+        - '(?i)(?:(?:row\s*count|count|rows)[\s\S]{0,24}\b5\b|\b5\b[\s\S]{0,24}(?:rows|row\s*count))'
+        - '(?i)(?:(?:sum|total)[\s\S]{0,24}\b121(?:\.0+)?\b|\b121(?:\.0+)?\b[\s\S]{0,24}(?:sum|total))'
+        - '(?i)(?:(?:average|mean)[\s\S]{0,24}\b24\.2(?:0+)?\b|\b24\.2(?:0+)?\b[\s\S]{0,24}(?:average|mean))'
+        - '(?i)(?:(?:max(?:imum)?)[\s\S]{0,24}\b41(?:\.0+)?\b|\b41(?:\.0+)?\b[\s\S]{0,24}max(?:imum)?)'
+      absent:
+        - '(?i)(?:(?:sum|total)[\s\S]{0,24}\b80(?:\.0+)?\b|\b80(?:\.0+)?\b[\s\S]{0,24}(?:sum|total))'
+
+- id: math-line-dedupe
+  prompt: |
+    Build a line list cleaner. I paste lines into a text box and click a Clean button. Show the sorted unique lines as a read-only list with blank lines and duplicates removed, and show how many unique lines are kept.
+  followups:
+    - Also show how many duplicate lines were removed.
+  requirements:
+    - Removes blank lines and duplicate lines.
+    - Sorts the remaining lines alphabetically.
+    - Shows the sorted list after clicking Clean.
+    - Shows counts of unique lines kept and duplicate lines removed.
+  expect: {bar: any}
+  workflow:
+    - goal: 'Paste these lines: pear, a blank line, apple, pear, fig, banana, apple, another blank line, and date. Then click Clean.'
+      see:
+        - '(?s)apple[\s\S]{0,30}banana[\s\S]{0,30}date[\s\S]{0,30}fig[\s\S]{0,30}pear'
+        - '(?i)(?:(?:unique|kept)[\s\S]{0,24}\b5\b|\b5\b[\s\S]{0,24}(?:unique|kept))'
+      max_actions: 12
+    - goal: Add cherry and another fig to the pasted list, then click Clean again.
+      see:
+        - '(?s)apple[\s\S]{0,30}banana[\s\S]{0,30}cherry[\s\S]{0,30}date[\s\S]{0,30}fig[\s\S]{0,30}pear'
+        - '(?i)(?:(?:unique|kept)[\s\S]{0,24}\b6\b|\b6\b[\s\S]{0,24}(?:unique|kept))'
+        - '(?i)(?:duplicat\w*[\s\S]{0,24}\b3\b|\b3\b[\s\S]{0,24}duplicat)'
+      absent:
+        - '(?i)(?:(?:unique|kept)[\s\S]{0,24}\b5\b|\b5\b[\s\S]{0,24}(?:unique|kept))'
+
+- id: math-word-stats
+  prompt: |
+    Build a text statistics tool. When I paste text, show the number of words, the number of sentences, the number of characters excluding spaces, and the most frequent word ignoring case. Update the statistics as the text changes.
+  requirements:
+    - Counts words, sentences, and characters excluding spaces.
+    - Shows the most frequent word ignoring case.
+    - Updates the statistics when the text changes.
+  expect: {bar: any}
+  workflow:
+    - goal: 'Paste this text: Copper lanterns glow. Copper lanterns hum softly. Copper harbor sleeps.'
+      see:
+        - '(?i)(?:(?:word\s*count|words?)[\s\S]{0,24}\b10\b|\b10\b[\s\S]{0,24}(?:words?|word\s*count))'
+        - '(?i)(?:sentences?[\s\S]{0,24}\b3\b|\b3\b[\s\S]{0,24}sentences?)'
+        - '(?i)(?:(?:characters?|chars?)[\s\S]{0,30}\b62\b|\b62\b[\s\S]{0,30}(?:characters?|chars?))'
+        - '(?i)(?:(?:most\s+frequent|top\s+word|frequent\s+word)[\s\S]{0,30}\bcopper\b|\bcopper\b[\s\S]{0,30}(?:most\s+frequent|top\s+word|frequent\s+word))'
+      max_actions: 10
+    - goal: 'Replace the text with: Amber waves break. Amber gulls call. Amber sails turn. Amber clouds drift.'
+      see:
+        - '(?i)(?:(?:word\s*count|words?)[\s\S]{0,24}\b12\b|\b12\b[\s\S]{0,24}(?:words?|word\s*count))'
+        - '(?i)(?:sentences?[\s\S]{0,24}\b4\b|\b4\b[\s\S]{0,24}sentences?)'
+        - '(?i)(?:(?:characters?|chars?)[\s\S]{0,30}\b63\b|\b63\b[\s\S]{0,30}(?:characters?|chars?))'
+        - '(?i)(?:(?:most\s+frequent|top\s+word|frequent\s+word)[\s\S]{0,30}\bamber\b|\bamber\b[\s\S]{0,30}(?:most\s+frequent|top\s+word|frequent\s+word))'
+      absent:
+        - '(?i)\bcopper\b'
+        - '(?i)(?:(?:characters?|chars?)[\s\S]{0,30}\b62\b|\b62\b[\s\S]{0,30}(?:characters?|chars?))'
+
+- id: math-base-convert
+  prompt: |
+    Build a number base converter. Enter a non-negative whole number in decimal and show it converted to binary, octal, and hexadecimal at the same time. If the input is not valid, show a clear error message and do not leave an old conversion on screen.
+  requirements:
+    - Accepts a decimal whole number.
+    - Shows binary, octal, and hexadecimal conversions simultaneously.
+    - Rejects invalid input with a clear error instead of a stale result.
+    - Updates the conversions when the number changes.
+  expect: {bar: any}
+  workflow:
+    - goal: Convert the decimal number 2025 to binary, octal, and hexadecimal.
+      see:
+        - '(?:0b)?11111101001\b'
+        - '(?:0o)?3751\b'
+        - '(?i)(?:0x)?7e9\b'
+      max_actions: 8
+    - goal: Convert 4095 instead.
+      see:
+        - '(?:0b)?111111111111\b'
+        - '(?:0o)?7777\b'
+        - '(?i)(?:0x)?fff\b'
+      absent:
+        - '(?i)(?:0x)?7e9\b'
+        - '(?:0o)?3751\b'
+    - goal: Enter 12G as the number and verify the converter reports it as invalid instead of keeping the previous conversion.
+      see:
+        - '(?i)\b(?:invalid|not valid|not a valid|error)\b'
+      absent:
+        - '(?i)(?:0x)?fff\b'
+        - '(?:0o)?7777\b'
+        - '(?:0b)?111111111111\b'
+
+- id: math-shift-hours
+  prompt: |
+    Build a shift hours log. Enter start and end times, including shifts that cross midnight, and click Add shift. Show each shift's duration in hours and minutes and in decimal hours, plus the running total for all saved shifts. Let me remove a shift, and remember the log between visits.
+  followups:
+    - Also show the combined total as hours and minutes, not only as decimal hours.
+  requirements:
+    - Handles shifts that cross midnight.
+    - Shows each shift in hours and minutes and in decimal hours.
+    - Shows the running total in decimal hours and in hours and minutes.
+    - Remembers saved shifts between visits and lets me remove one.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: 'Add a shift starting at 09:15 and ending at 14:45.'
+      see:
+        - '(?i)(?:\b5\s*(?:h|hr|hrs|hours?)\s*30\s*(?:m|min|mins|minutes?)\b|\b5:30\b)'
+        - '\b5\.5(?:0)?\b'
+      max_actions: 10
+    - goal: 'Add an overnight shift starting at 22:30 and ending at 01:15.'
+      see:
+        - '(?i)(?:\b2\s*(?:h|hr|hrs|hours?)\s*45\s*(?:m|min|mins|minutes?)\b|\b2:45\b)'
+        - '\b2\.75\b'
+        - '\b8\.25\b'
+        - '(?i)(?:\b8\s*(?:h|hr|hrs|hours?)\s*15\s*(?:m|min|mins|minutes?)\b|\b8:15\b)'
+      max_actions: 10
+    - reload: true
+      see:
+        - '(?i)(?:\b5\s*(?:h|hr|hrs|hours?)\s*30\s*(?:m|min|mins|minutes?)\b|\b5:30\b)'
+        - '\b5\.5(?:0)?\b'
+        - '\b2\.75\b'
+        - '\b8\.25\b'
+        - '(?i)(?:\b8\s*(?:h|hr|hrs|hours?)\s*15\s*(?:m|min|mins|minutes?)\b|\b8:15\b)'
+    - goal: 'Remove the 09:15 to 14:45 shift from the log.'
+      see:
+        - '(?i)(?:\b2\s*(?:h|hr|hrs|hours?)\s*45\s*(?:m|min|mins|minutes?)\b|\b2:45\b)'
+        - '\b2\.75\b'
+      absent:
+        - '\b5\.5(?:0)?\b'
+        - '\b8\.25\b'
+        - '(?i)(?:\b8\s*(?:h|hr|hrs|hours?)\s*15\s*(?:m|min|mins|minutes?)\b|\b8:15\b)'
+
+- id: math-profit-margin
+  prompt: |
+    Build a profit margin calculator. Enter unit cost and selling price and show profit per unit, margin percentage, and markup percentage, rounded to two decimals.
+  followups:
+    - Add a quantity field and also show total revenue and total profit for that quantity.
+  requirements:
+    - Shows profit per unit, margin percentage, and markup percentage, rounded to two decimals.
+    - Supports a quantity and shows total revenue and total profit.
+    - Updates the figures when the selling price or quantity changes.
+  expect: {bar: any}
+  workflow:
+    - goal: Calculate profit for a unit cost of 42.80, a selling price of 67.25, and a quantity of 3.
+      see:
+        - '\$?\b24\.45\b'
+        - '\b36\.36\b'
+        - '\b57\.13\b'
+        - '\$?\b201\.75\b'
+        - '\$?\b73\.35\b'
+      max_actions: 12
+    - goal: Change the selling price to 85.00 while keeping the quantity at 3.
+      see:
+        - '\$?\b42\.20?\b'
+        - '\b49\.65\b'
+        - '\b98\.60?\b'
+        - '\$?\b255(?:\.00)?\b'
+        - '\$?\b126\.60?\b'
+      absent:
+        - '\$?\b24\.45\b'
+        - '\b57\.13\b'
+        - '\$?\b201\.75\b'
+    - goal: Change the quantity to 4, keeping the cost and selling price unchanged.
+      see:
+        - '\$?\b168\.80?\b'
+        - '\$?\b340(?:\.00)?\b'
+      absent:
+        - '\$?\b126\.60?\b'
+        - '\$?\b255(?:\.00)?\b'
+
+- id: math-image-resize
+  prompt: |
+    Build an aspect ratio resize calculator. Enter original width and height plus a maximum target width and height. Show the largest new dimensions that fit inside the target box while preserving the aspect ratio, rounded to whole pixels, and show the scale percentage rounded to one decimal.
+  requirements:
+    - Takes original dimensions and maximum target dimensions.
+    - Preserves the original aspect ratio while fitting inside both limits.
+    - Shows the new dimensions rounded to whole pixels.
+    - Shows the scale percentage rounded to one decimal.
+  expect: {bar: any}
+  workflow:
+    - goal: Find the largest resized dimensions that fit inside 1248 by 800 from an original 2496 by 1404.
+      see:
+        - '\b1,?248\b'
+        - '\b702\b'
+        - '\b50(?:\.0)?\b'
+      max_actions: 12
+    - goal: Change the maximum box to 832 by 960, keeping the original 2496 by 1404.
+      see:
+        - '\b832\b'
+        - '\b468\b'
+        - '\b33\.3\b'
+      absent:
+        - '\b1,?248\b'
+        - '\b702\b'
+        - '\b50(?:\.0)?\b'
+      max_actions: 8
+    - goal: Change the original dimensions to 3000 by 2000 inside a maximum box of 1200 by 1200.
+      see:
+        - '\b1,?200\b'
+        - '\b800\b'
+        - '\b40(?:\.0)?\b'
+      absent:
+        - '\b832\b'
+        - '\b468\b'
+      max_actions: 10
+
+- id: math-matrix-inverse
+  prompt: |
+    Build a 2x2 matrix calculator. Enter the four entries of a 2x2 matrix and show its determinant and inverse, with entries rounded to two decimals. If the determinant is zero, show that the matrix is singular instead of showing an inverse.
+  requirements:
+    - Computes the determinant of a 2x2 matrix.
+    - Shows the inverse entries rounded to two decimals.
+    - Reports a singular matrix when the determinant is zero.
+    - Updates when any matrix entry changes.
+  expect: {bar: any}
+  workflow:
+    - goal: Calculate the determinant and inverse of the matrix with top row 5, 2 and bottom row 5, 4.
+      see:
+        - '(?i)(?:(?:determinant|det)[\s\S]{0,20}\b10(?:\.0+)?\b|\b10(?:\.0+)?\b[\s\S]{0,20}(?:determinant|det))'
+        - '\b0\.50?\b'
+        - '[-−]0\.50?\b'
+        - '[-−]0\.20?\b'
+        - '\b0\.40?\b'
+      max_actions: 10
+    - goal: Change the matrix to top row 5, 2 and bottom row 3, 4.
+      see:
+        - '(?i)(?:(?:determinant|det)[\s\S]{0,20}\b14(?:\.0+)?\b|\b14(?:\.0+)?\b[\s\S]{0,20}(?:determinant|det))'
+        - '\b0\.29\b'
+        - '[-−]0\.14\b'
+        - '[-−]0\.21\b'
+        - '\b0\.36\b'
+      absent:
+        - '\b0\.50?\b'
+        - '[-−]0\.50?\b'
+        - '[-−]0\.20?\b'
+        - '\b0\.40?\b'
+      max_actions: 8
+    - goal: Enter a matrix with top row 2, 4 and bottom row 1, 2 to check the singular case.
+      see:
+        - '(?i)(?:singular|no inverse|not invertible|cannot be inverted|determinant[^\n]{0,20}\b0(?:\.0+)?\b)'
+      absent:
+        - '\b0\.29\b'
+        - '[-−]0\.14\b'
+        - '[-−]0\.21\b'
+        - '\b0\.36\b'
+      max_actions: 8
