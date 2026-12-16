@@ -19,6 +19,12 @@ The dry run rechecks the nomination, validates the configuration and prints
 the planned workload without using credentials, contacting a model or
 writing files. A mock search, unfinished search or control win is ineligible.
 
+If a comparison already has a `promotion/plan.json`, combine `-dry-run`
+with `-resume` to check the proposed settings against that plan. This checks
+the search, tasks, repetitions, panel, player and extension files. It uses
+the recorded binary identities, leaves the export alone and prints the
+full workload. Only a live continuation checks the installed binaries.
+
 The [example configuration](../evals/reserved/promotion.yaml) uses DeepSeek
 V4.1 Flash on OpenCode Go as the browser player, and GPT-4.1 and Claude
 Sonnet 4.5 as visual judges. Check access to those models in Pi. Set

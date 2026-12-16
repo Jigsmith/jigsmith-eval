@@ -51,20 +51,30 @@ func (st *study) recoverDecision(dir string) (*decision, error) {
 	if err != nil || d == nil {
 		return nil, err
 	}
-	var saved studyPlan
-	if err := readJSON(filepath.Join(dir, "plan.json"), &saved); err != nil {
+	if err := st.checkSavedPlan(dir); err != nil {
 		return nil, err
 	}
-	// No binaries are executed on this path. Use their committed identities
-	// while validating the search, roles, reserved requests and judge panel.
-	expected, err := st.design(saved.Adapter, saved.Pi, saved.Chromium)
-	if err != nil {
-		return nil, err
-	}
-	if !reflect.DeepEqual(expected, saved) || d.Nominee != saved.Nominee {
-		return nil, fmt.Errorf("promotion inputs differ from the frozen plan")
+	if d.Nominee != st.n.history.Nominee {
+		return nil, fmt.Errorf("saved decision names a different nominee")
 	}
 	return d, st.publish(dir, d)
+}
+
+// Dry runs and completed decisions can check the frozen inputs offline.
+// Only an actual continuation resolves the local binaries again.
+func (st *study) checkSavedPlan(dir string) error {
+	var saved studyPlan
+	if err := readJSON(filepath.Join(dir, "plan.json"), &saved); err != nil {
+		return err
+	}
+	expected, err := st.design(saved.Adapter, saved.Pi, saved.Chromium)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(expected, saved) {
+		return fmt.Errorf("promotion inputs differ from the frozen plan")
+	}
+	return nil
 }
 
 func (st *study) commit(dir string, d *decision) error {

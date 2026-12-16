@@ -200,6 +200,8 @@ func TestPromotionChecksExtensionContents(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, older.freeze(opt, false))
 	write(a, "new version")
+	p.Resume = true
+	require.ErrorContains(t, Promote(t.Context(), opt, p), "inputs differ")
 	require.ErrorContains(t, older.freeze(opt, true), "inputs differ")
 }
 
@@ -217,6 +219,12 @@ func TestPromotionRejectsChangedEvidenceAndSettings(t *testing.T) {
 	require.ErrorContains(t, err, "judge offline")
 	require.NoFileExists(t, filepath.Join(opt.OutDir, "decision.json"))
 	require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
+	p.Resume = true
+	preflight := Options{Repetitions: 4, Env: func(string) string { t.Fatal("unexpected credential lookup"); return "" }}
+	require.ErrorContains(t, Promote(t.Context(), preflight, p), "inputs differ")
+	preflight.Repetitions = 3
+	require.NoError(t, Promote(t.Context(), preflight, p))
+	require.NoFileExists(t, filepath.Join(opt.OutDir, "decision.json"))
 	different, err := p.plan(4)
 	require.NoError(t, err)
 	_, err = different.execute(t.Context(), opt, true, runMatrix, testPanel(st, "proposed"))
@@ -365,6 +373,12 @@ func TestPromotionRepairsInterruptedFinalization(t *testing.T) {
 	p.Resume = true
 	var log bytes.Buffer
 	offline := Options{Log: &log, Repetitions: 3, Adapter: "/missing/adapter", PiBin: "/missing/pi", Chromium: "off", Env: func(string) string { t.Fatal("unexpected credential lookup"); return "" }}
+	p.DryRun = true
+	require.NoError(t, Promote(t.Context(), offline, p))
+	data, err = os.ReadFile(selected)
+	require.NoError(t, err)
+	require.Equal(t, st.n.original+"\n", string(data), "a dry run must not repair an interrupted export")
+	p.DryRun = false
 	require.NoError(t, Promote(t.Context(), offline, p))
 	require.Contains(t, log.String(), "Reused the committed decision")
 	d, err := readDecision(opt.OutDir)

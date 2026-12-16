@@ -97,6 +97,9 @@ func Promote(ctx context.Context, opt Options, p Promotion) error {
 	}
 	fmt.Fprintf(opt.Log, "up to %d panel votes plus one format retry per vote. Player calls vary by task.\n", count*len(st.judges))
 	if p.DryRun {
+		if p.Resume {
+			return st.checkSavedPlan(opt.OutDir)
+		}
 		return st.n.hashExtensions(io.Discard)
 	}
 	if p.Resume {
