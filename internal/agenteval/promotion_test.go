@@ -20,11 +20,11 @@ func frozenStudy(t *testing.T) (*study, Options) {
 	return frozenStudyWithRole(t, "test role")
 }
 
-func frozenStudyWithRole(t *testing.T, role string) (*study, Options) {
+func frozenStudyWithRole(t *testing.T, role string, extensions ...string) (*study, Options) {
 	t.Helper()
 	s, opt, search := testSearch(t)
 	opt.info.Role = role
-	s.Variants[0] = Variant{Name: "baseline", Provider: "opencode-go", Model: "deepseek-v4.1-flash", Thinking: "low"}
+	s.Variants[0] = Variant{Name: "baseline", Provider: "opencode-go", Model: "deepseek-v4.1-flash", Thinking: "low", Extensions: extensions}
 	opt.info.Digest = "test-adapter"
 	run := func(_ context.Context, round *Suite, o Options) (*Results, error) {
 		res := &Results{Cases: round.Cases}
@@ -169,6 +169,38 @@ func TestPromotionKeepsAdapterRoleNewlines(t *testing.T) {
 		SearchDir: st.search, Config: "../../evals/reserved/promotion.yaml", Resume: true,
 	}))
 	require.Equal(t, challenger, read("selected.md"))
+}
+
+func TestPromotionChecksExtensionContents(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "first.ts"), filepath.Join(dir, "second.ts")
+	write := func(path, source string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(source), 0600))
+	}
+	write(a, "first")
+	write(b, "second")
+	st, opt := frozenStudyWithRole(t, "base", a, b)
+	p := Promotion{SearchDir: st.search, Config: "../../evals/reserved/promotion.yaml", DryRun: true}
+	require.NoError(t, Promote(t.Context(), opt, p))
+	write(b, "edited")
+	require.ErrorContains(t, Promote(t.Context(), opt, p), "extension")
+	require.ErrorContains(t, st.freeze(opt, false), "extension")
+	require.NoDirExists(t, opt.OutDir)
+	write(b, "second")
+	require.NoError(t, Promote(t.Context(), opt, p))
+
+	// Older searches cannot verify search-time files. Once frozen, even
+	// those comparisons must reject a changed extension on resume.
+	legacy := loadHistory(t, st.search)
+	legacy.ExtensionDigests = nil
+	require.NoError(t, legacy.save(st.search))
+	write(a, "legacy version")
+	older, err := p.plan(3)
+	require.NoError(t, err)
+	require.NoError(t, older.freeze(opt, false))
+	write(a, "new version")
+	require.ErrorContains(t, older.freeze(opt, true), "inputs differ")
 }
 
 func TestPromotionRejectsChangedEvidenceAndSettings(t *testing.T) {

@@ -11,15 +11,16 @@ import (
 )
 
 type history struct {
-	Fingerprint    string       `json:"fingerprint"`
-	Seed           uint64       `json:"seed"`
-	Holdout        []string     `json:"holdout"`
-	Training       []generation `json:"training"`
-	Frozen         bool         `json:"frozen"`
-	Validation     *generation  `json:"validation,omitempty"`
-	AdapterDigest  string       `json:"adapter_sha256,omitempty"`
-	Nominee        string       `json:"nominee,omitempty"`
-	Recommendation string       `json:"recommendation,omitempty"`
+	Fingerprint      string       `json:"fingerprint"`
+	Seed             uint64       `json:"seed"`
+	Holdout          []string     `json:"holdout"`
+	Training         []generation `json:"training"`
+	Frozen           bool         `json:"frozen"`
+	Validation       *generation  `json:"validation,omitempty"`
+	AdapterDigest    string       `json:"adapter_sha256,omitempty"`
+	ExtensionDigests []string     `json:"extension_sha256,omitempty"`
+	Nominee          string       `json:"nominee,omitempty"`
+	Recommendation   string       `json:"recommendation,omitempty"`
 }
 
 // Bump this when changing how workflow observations are collected or
@@ -56,18 +57,27 @@ func openHistory(s *Suite, role string, pool []string, opt Options, search Evolu
 			inputs = append(inputs, rubric)
 		}
 	}
-	for _, p := range paths {
+	// Preserve the original fingerprint order, including any rubric after
+	// the extensions. Promotion needs the extension hashes separately.
+	var extensionDigests []string
+	for i, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return nil, err
 		}
 		inputs = append(inputs, b)
+		if i < len(s.Variants[0].Extensions) {
+			extensionDigests = append(extensionDigests, fmt.Sprintf("%x", sha256.Sum256(b)))
+		}
 	}
 	if err := json.NewEncoder(h).Encode(inputs); err != nil {
 		return nil, err
 	}
 	fingerprint := fmt.Sprintf("%x", h.Sum(nil))
-	state := &history{AdapterDigest: opt.info.Digest, Fingerprint: fingerprint, Seed: search.Seed, Holdout: search.Holdout}
+	state := &history{
+		AdapterDigest: opt.info.Digest, ExtensionDigests: extensionDigests,
+		Fingerprint: fingerprint, Seed: search.Seed, Holdout: search.Holdout,
+	}
 	if !search.Resume {
 		if err := os.MkdirAll(opt.OutDir, 0700); err != nil {
 			return nil, err
@@ -92,6 +102,8 @@ func openHistory(s *Suite, role string, pool []string, opt Options, search Evolu
 	if state == nil || state.Fingerprint != fingerprint {
 		return nil, fmt.Errorf("checkpoint inputs differ from this search")
 	}
+	// A matching aggregate fingerprint also verifies older searches.
+	state.ExtensionDigests = extensionDigests
 	if len(state.Training) > search.Generations || (state.Frozen && (len(state.Training) != search.Generations || search.TrainOnly)) {
 		return nil, fmt.Errorf("cannot rewind or extend a finalized search")
 	}

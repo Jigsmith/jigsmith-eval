@@ -62,9 +62,12 @@ authoring. Repeatedly selecting against the same benchmark can overfit it.
 
 The runner recovers both roles and the common builder settings from the
 frozen holdout. It checks the final training and validation wins again and
-compares resolved system prompts with the original recordings. It freezes
-the cases, repetition count, judges, player, thresholds and input hashes
-in `promotion/plan.json` before the first model call.
+compares resolved system prompts with the original recordings. For new
+searches, the dry run and comparison also check the contents of each
+configured Pi extension file against the search. Keep imported dependencies
+fixed separately. The runner freezes the cases, repetition count, judges,
+player, thresholds and input hashes in `promotion/plan.json` before the
+first model call.
 
 ## Decision rules
 
@@ -154,11 +157,12 @@ the retained trials and votes, so provider bills can differ after retries.
 
 Older checkpoints used `recommendation` for the preliminary winner.
 Starting promotion treats it as a nomination and returns selection to the
-incumbent pending new evidence. Older checkpoints lack a separate adapter
-digest. Use the original build and preserve the search directory if you
-need the historical export. A change to the browser verifier can invalidate
-`evolve -resume`. You can still use a completed search to nominate a role.
-The promotion workflows always require fresh builds and settled evidence.
+incumbent pending new evidence. Older checkpoints may lack separate adapter
+and extension hashes. Use the original build and extension files, and
+preserve the search directory if you need the historical export. A change
+to the browser verifier can invalidate `evolve -resume`. You can still use
+a completed search to nominate a role. The promotion workflows always
+require fresh builds and settled evidence.
 
 The interval describes variation across these tasks under the chosen
 models and conditions. It does not cover alternate model families, player

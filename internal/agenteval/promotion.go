@@ -97,7 +97,7 @@ func Promote(ctx context.Context, opt Options, p Promotion) error {
 	}
 	fmt.Fprintf(opt.Log, "up to %d panel votes plus one format retry per vote. Player calls vary by task.\n", count*len(st.judges))
 	if p.DryRun {
-		return nil
+		return st.n.hashExtensions(io.Discard)
 	}
 	if p.Resume {
 		// A finished comparison only needs local files. Do not require
@@ -162,18 +162,37 @@ type studyPlan struct {
 	Margin   float64       `json:"minimum_net_advantage"`
 }
 
+// Check the files that Pi will load against the search when possible.
+// Even for older searches, include their current hashes in the plan.
+func (n *nomination) hashExtensions(dst io.Writer) error {
+	want := n.history.ExtensionDigests
+	if want != nil && len(want) != len(n.builder.Extensions) {
+		return fmt.Errorf("extension list differs from the search")
+	}
+	for i, path := range n.builder.Extensions {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256(b))
+		if want != nil && want[i] != digest {
+			return fmt.Errorf("extension %s differs from the search", path)
+		}
+		if _, err := io.WriteString(dst, digest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (st *study) design(adapter, pi, chromium string) (studyPlan, error) {
 	h := st.n.history
 	hash := sha256.New()
 	if err := json.NewEncoder(hash).Encode([]any{st.n.prompts, workflowEvidenceVersion, playerPrompt, pageProbe, controlsJS, panelPrompt, bootstrapSamples}); err != nil {
 		return studyPlan{}, err
 	}
-	for _, f := range st.n.builder.Extensions {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return studyPlan{}, err
-		}
-		fmt.Fprintf(hash, "%x", sha256.Sum256(b))
+	if err := st.n.hashExtensions(hash); err != nil {
+		return studyPlan{}, err
 	}
 	return studyPlan{h.Nominee, h.Fingerprint, st.suite, st.judges, adapter, pi, chromium, fmt.Sprintf("%x", hash.Sum(nil)), minNetAdvantage}, nil
 }
