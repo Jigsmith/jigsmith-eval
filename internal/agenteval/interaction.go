@@ -200,14 +200,37 @@ func visualViewport(ctx context.Context) (*page.VisualViewport, error) {
 // Match the opening phone's device pixel ratio. Scale only the screenshot
 // so the player's coordinate grid and stored evidence stay 390 by 844.
 func capturePhone[T any](ctx context.Context, url, expression string) ([]byte, T, error) {
-	v, err := visualViewport(ctx)
+	var zero T
+	region := func() (page.Viewport, error) {
+		v, err := visualViewport(ctx)
+		if err != nil {
+			return page.Viewport{}, err
+		}
+		return page.Viewport{
+			X: v.PageX, Y: v.PageY, Width: v.ClientWidth, Height: v.ClientHeight, Scale: v.Scale / phone.scale,
+		}, nil
+	}
+	// Chromium can apply a pending scroll while painting. If the clip
+	// moved, capture the new position once without repeating the action.
+	clip, err := region()
 	if err != nil {
-		var zero T
 		return nil, zero, err
 	}
-	return captureExport[T](ctx, url, expression, &page.Viewport{
-		X: v.PageX, Y: v.PageY, Width: v.ClientWidth, Height: v.ClientHeight, Scale: v.Scale / phone.scale,
-	})
+	for range 2 {
+		pixels, observation, err := captureExport[T](ctx, url, expression, &clip)
+		if err != nil {
+			return nil, zero, err
+		}
+		current, err := region()
+		if err != nil {
+			return nil, zero, err
+		}
+		if current == clip {
+			return pixels, observation, nil
+		}
+		clip = current
+	}
+	return nil, zero, errors.New("phone viewport kept moving during capture")
 }
 
 func (b browserSession) capturePaused(ctx context.Context, index int, settled bool) (screen, string, error) {
@@ -234,25 +257,10 @@ func inside(view screen, x, y int) bool {
 	return x >= 0 && x < view.Width && y >= 0 && y < view.Height
 }
 
-// A scroll of up to 2,000 screenshot pixels can take four swipes.
-// Give each gesture its usual budget within the overall workflow deadline.
-func scrollSwipes(delta int) int {
-	limit := phone.height * 3 / 4
-	return (max(delta, -delta) + limit - 1) / limit
-}
-
-func (a action) timeout() time.Duration {
-	const perGesture = 15 * time.Second
-	if a.Op == "scroll" {
-		return time.Duration(scrollSwipes(*a.Y)) * perGesture
-	}
-	return perGesture
-}
-
 // Only typed, bounded inputs cross into Chromium. An invalid choice is
 // feedback for the next turn, distinct from an infrastructure error.
 func (b browserSession) act(a action, view screen) (string, error) {
-	ctx, cancel := context.WithTimeout(b.ctx, a.timeout())
+	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
 	defer cancel()
 	b.action.Add(1)
 	if a.Op == "reload" {
@@ -288,7 +296,7 @@ func (b browserSession) act(a action, view screen) (string, error) {
 			if !inside(view, *a.X, *a.Y) || !inside(view, *a.EndX, *a.EndY) {
 				return "Drag outside viewport", nil
 			}
-			return "", swipe(ctx, v.Scale, *a.X, *a.Y, *a.EndX, *a.EndY, input.DispatchTouchEventTypeTouchEnd)
+			return "", drag(ctx, v.Scale, *a.X, *a.Y, *a.EndX, *a.EndY)
 		}
 		if !inside(view, *a.X, *a.Y) {
 			return "Click outside viewport", nil
@@ -326,33 +334,20 @@ func (b browserSession) act(a action, view screen) (string, error) {
 	return "", err
 }
 
+// Chromium can stall while acknowledging touch scrolls with virtual
+// time paused. A wheel event scrolls the same target without consuming
+// time on the app clock or accidentally tapping a control.
 func scrollPhone(ctx context.Context, delta int, scale float64) error {
-	// Tiny movements may start a tap rather than a scroll. Keep the
-	// wheel-equivalent input for those corrections, with no contact.
-	if delta > -16 && delta < 16 {
-		// The generated parameters omit the mandatory zero horizontal delta.
-		wheel := cdp.Command[map[string]any, cdp.Empty]{Method: input.CommandDispatchMouseEvent}
-		_, err := chromedp.Call(ctx, wheel, map[string]any{
-			"type": chromedp.MouseWheel, "x": float64(phone.width/2) / scale, "y": float64(phone.height/2) / scale,
-			"deltaX": 0, "deltaY": float64(delta) / scale,
-		})
-		return err
-	}
-	// Split long distances evenly so no finger starts or ends offscreen.
-	// Cancel each contact after its last move to suppress inertia and taps.
-	count := scrollSwipes(delta)
-	for i := range count {
-		step := delta / (count - i)
-		x, y := phone.width/2, (phone.height+step)/2
-		if err := swipe(ctx, scale, x, y, x, y-step, input.DispatchTouchEventTypeTouchCancel); err != nil {
-			return fmt.Errorf("scroll swipe %d of %d: %w", i+1, count, err)
-		}
-		delta -= step
-	}
-	return nil
+	// Both deltas are mandatory. The generated parameters omit a zero.
+	wheel := cdp.Command[map[string]any, cdp.Empty]{Method: input.CommandDispatchMouseEvent}
+	_, err := chromedp.Call(ctx, wheel, map[string]any{
+		"type": chromedp.MouseWheel, "x": float64(phone.width/2) / scale, "y": float64(phone.height/2) / scale,
+		"deltaX": 0, "deltaY": float64(delta) / scale,
+	})
+	return err
 }
 
-func swipe(ctx context.Context, scale float64, x, y, endX, endY int, finish input.DispatchTouchEventType) error {
+func drag(ctx context.Context, scale float64, x, y, endX, endY int) error {
 	for i := 0; i <= 10; i++ {
 		kind := input.DispatchTouchEventTypeTouchMove
 		if i == 0 {
@@ -370,10 +365,10 @@ func swipe(ctx context.Context, scale float64, x, y, endX, endY int, finish inpu
 		}
 	}
 	_, err := chromedp.Call(ctx, input.DispatchTouchEvent, input.DispatchTouchEventParams{
-		Type: finish, TouchPoints: []*input.TouchPoint{},
+		Type: input.DispatchTouchEventTypeTouchEnd, TouchPoints: []*input.TouchPoint{},
 	})
 	if err != nil {
-		return fmt.Errorf("%s: %w", finish, err)
+		return fmt.Errorf("touchEnd: %w", err)
 	}
 	return nil
 }

@@ -142,8 +142,10 @@ The player can tap a numbered control or a screenshot position, fill,
 select, press a key, scroll, drag or wait. Control actions check the current
 label, role, visibility and hit target. The `click` operation sends a touch
 tap, including when focusing a text field. Chromium dispatches compatible
-clicks for ordinary buttons. Drags and scrolls use touch gestures. Scrolls
-under 16 screenshot pixels use a wheel event to avoid an accidental tap.
+clicks for ordinary buttons. Drags use touch gestures. The `scroll` operation
+uses a wheel event at the center of the phone because Chromium can stall
+on touch scrolling while its virtual clock is paused. This tests scrolling
+but does not exercise touch-only swipe handlers. Use `drag` for those.
 Keyboard input uses Chromium's keyboard events. The emulator cannot
 reproduce every device or mobile keyboard behavior.
 

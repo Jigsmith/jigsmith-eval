@@ -6,19 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
-
-func TestScrollDeadlineCoversEverySwipe(t *testing.T) {
-	require.Equal(t, 15*time.Second, (action{Op: "click", ID: 1}).timeout())
-	for delta, seconds := range map[int]int{1: 15, -15: 15, 633: 15, -634: 30, 1500: 45, 2000: 60, -2000: 60} {
-		a := action{Op: "scroll", Y: &delta}
-		require.NoError(t, a.validate())
-		require.Equal(t, time.Duration(seconds)*time.Second, a.timeout())
-	}
-}
 
 func TestBrowserPhoneTouch(t *testing.T) {
 	b := testBrowser(t)
@@ -107,16 +97,14 @@ func TestBrowserPhoneScroll(t *testing.T) {
 	<style>body{margin:0;height:5000px}p{position:fixed;inset:0 auto auto 0}#pad{position:fixed;inset:85vh 0 0 85vw;background:lime}</style>
 	<p>Top</p><div id="pad"></div>
 	<script>
-	let touched=false, valid=true, reachedBottom=false
-	document.addEventListener('touchmove',e=>{
-	  const t=e.touches[0]
-	  if(!e.isTrusted || t.clientY<0 || t.clientY>=innerHeight) valid=false
-	  touched=true
+	let direction=0, reachedBottom=false
+	document.addEventListener('wheel',e=>{
+	  if(e.isTrusted && e.clientY>=0 && e.clientY<innerHeight) direction=Math.sign(e.deltaY)
 	},{passive:true})
-	document.addEventListener('scroll',()=>{
-	  if(!touched || !valid) return
-	  if(scrollY>1800) reachedBottom=true
-	  const state = scrollY>1800 ? 'Down' : reachedBottom && scrollY<100 ? 'Back' : 'Moving'
+	document.addEventListener('scroll',e=>{
+	  if(!e.isTrusted || !navigator.maxTouchPoints) return
+	  if(scrollY>1800 && direction===1) reachedBottom=true
+	  const state = reachedBottom && scrollY>1800 ? 'Down' : reachedBottom && direction===-1 && scrollY<100 ? 'Back' : 'Moving'
 	  document.querySelector('p').textContent=state+' '+scrollY
 	})
 	</script>`
@@ -135,6 +123,7 @@ func TestBrowserPhoneScroll(t *testing.T) {
 	})
 	j := b.play(t.Context(), c, dir, player)
 	require.True(t, j.Passed, "%+v", j)
+	assertPhoneCorner(t, filepath.Join(dir, j.Attempts[len(j.Attempts)-1].Shot), false)
 }
 
 func TestBrowserTinyScrollDoesNotTap(t *testing.T) {
