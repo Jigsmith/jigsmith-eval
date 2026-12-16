@@ -75,7 +75,7 @@ func (search Evolution) split(s *Suite) (Suite, Suite, error) {
 }
 
 func evolve(ctx context.Context, s *Suite, opt Options, search Evolution, run evaluateSuite) error {
-	if err := rejectReserved(s.Cases); err != nil {
+	if err := rejectReserved(s.Cases, s.Defaults.QuestionReply); err != nil {
 		return err
 	}
 	if len(s.Variants) != 1 {

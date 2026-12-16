@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 )
 
 type promotionRun struct {
@@ -126,7 +127,9 @@ func (e evaluators) resumeTrial(ctx context.Context, c Case, outDir string, r *R
 	// A player outage doesn't invalidate the opening renders or any
 	// runtime errors observed before it. Keep this evidence across retries.
 	r.Browser = saved.Browser
-	e.assess(ctx, c, outDir, r)
+	if err := e.assess(ctx, c, outDir, r); err != nil {
+		return false, err
+	}
 	return true, atomicJSON(filepath.Join(dir, "run.json"), r)
 }
 
@@ -145,4 +148,54 @@ func retainFailures(current, before *BrowserPass) {
 			current.recordBlank(shot.Name)
 		}
 	}
+}
+
+// A render and a player may each last minutes. Persist observed faults as
+// they arrive and the full opening before the first potentially slow player
+// call. An interrupted checkpoint is never a completed workflow.
+type browserCheckpoint struct {
+	path    string
+	pending Run
+}
+
+// A trial has its own observer but shares Chromium and the render lock.
+// Console observations for a tab are drained before the next tab or a
+// synchronous checkpoint, so only one writer touches this trial's file.
+func (b *browser) checkpointTrial(dir string, c Case, r *Run) *browser {
+	scoped := *b
+	pending := *r
+	pending.Journey = &Journey{Total: len(c.Workflow), Error: "workflow assessment interrupted"}
+	pending.Browser = &BrowserPass{CaptureErrors: []string{"opening capture interrupted"}}
+	retainFailures(pending.Browser, r.Browser)
+	scoped.checkpoint = &browserCheckpoint{filepath.Join(dir, "run.json"), pending}
+	return &scoped
+}
+
+func (p *browserCheckpoint) opening(pass *BrowserPass) error {
+	if p == nil {
+		return nil
+	}
+	// The live render can continue to collect errors during the workflow.
+	snapshot := *pass
+	snapshot.Errors = slices.Clone(pass.Errors)
+	snapshot.BlankViews = slices.Clone(pass.BlankViews)
+	p.pending.Browser = &snapshot
+	return atomicJSON(p.path, &p.pending)
+}
+
+func (p *browserCheckpoint) runtime(message string) error {
+	if p == nil {
+		return nil
+	}
+	b := p.pending.Browser
+	b.Errors = append(b.Errors, message)
+	return atomicJSON(p.path, &p.pending)
+}
+
+func (p *browserCheckpoint) blank(name string) error {
+	if p == nil {
+		return nil
+	}
+	p.pending.Browser.recordBlank(name)
+	return atomicJSON(p.path, &p.pending)
 }

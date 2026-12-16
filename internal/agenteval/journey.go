@@ -21,6 +21,8 @@ type Journey struct {
 	CostUSD     float64   `json:"cost_usd"`
 	Ineffective int       `json:"ineffective"`
 	Initial     string    `json:"initial"`
+	BlankFinal  bool      `json:"blank_final,omitempty"`
+	BlankShot   string    `json:"blank_shot,omitempty"`
 	Attempts    []attempt `json:"attempts"`
 	Errors      []string  `json:"runtime_errors,omitempty"`
 	Failure     string    `json:"failure,omitempty"`
@@ -167,6 +169,7 @@ func (j *Journey) recheckFinal(step Step, view screen, err error) error {
 		case view.TextTruncated:
 			err = fmt.Errorf("step %d screen text truncated after settling", last.Step)
 		case strings.TrimSpace(view.Text) == "":
+			j.BlankFinal, j.BlankShot = true, last.Shot
 			j.Failure = fmt.Sprintf("step %d reached a blank screen after settling", last.Step)
 		default:
 			if unmet := step.unmet(view.Text); len(unmet) > 0 {

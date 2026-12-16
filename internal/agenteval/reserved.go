@@ -63,13 +63,16 @@ var reservedRequests = sync.OnceValues(func() (map[string]bool, error) {
 })
 
 // Also catch copies with a different ID and whitespace, including follow-ups.
-func rejectReserved(cases []Case) error {
+func rejectReserved(cases []Case, defaultReply string) error {
 	prompts, err := reservedRequests()
 	if err != nil {
 		return err
 	}
+	if prompts[requestKey(defaultReply)] {
+		return fmt.Errorf("default question reply is reserved for promotion")
+	}
 	for _, c := range cases {
-		if strings.HasPrefix(c.ID, "reserved-") || prompts[requestKey(c.Prompt)] {
+		if strings.HasPrefix(c.ID, "reserved-") || prompts[requestKey(c.Prompt)] || prompts[requestKey(c.QuestionReply)] {
 			return fmt.Errorf("case %q is reserved for promotion", c.ID)
 		}
 		for _, followup := range c.Followups {

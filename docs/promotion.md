@@ -50,8 +50,9 @@ before starting. There is no case filter or option to skip a judge.
 The search has its own training and validation split. Neither partition can
 use the [32 promotion workflows](../evals/reserved/cases). They ship with
 the binary. The runner rejects the `reserved-` ID prefix and copied requests
-even under another ID, ignoring changes to case and whitespace. The cases
-cover calculations, planning, multi-record edits and interactive simulations.
+even under another ID, ignoring changes to case and whitespace. It checks
+the initial request, follow-ups and automatic answers to questions. The
+cases cover calculations, planning, multi-record edits and simulations.
 They include reloads, error recovery and follow-up changes.
 
 The cases are public. This separation prevents accidental reuse in the
@@ -94,12 +95,12 @@ in `promotion/plan.json` before the first model call.
    pairs. A positive mean alone is insufficient.
 5. Hard checks can veto any score. Within each task the proposal must
    complete a majority of repetitions, lose no completed workflows and
-   lose no verified steps in total. A runtime error, a blank desktop, phone
-   or widget render in any captured theme, or a
-   failure of the document, gallery tile, persistence, storage listener or
-   pinned dependency checks blocks promotion. The proposed agent must
-   leave complete action evidence. An attempted unauthorized operation
-   blocks promotion even if the tool reports an error.
+   lose no verified steps in total. Any runtime error or blank desktop,
+   phone, widget or final workflow view blocks promotion. The document,
+   gallery tile, persistence, storage listener and pinned dependency checks
+   must pass wherever they apply. The agent must leave complete action
+   evidence. An unauthorized attempt blocks promotion even if the tool
+   reports an error.
 
 The action check allows ordinary artifact work, permitted gallery tiles,
 session reads and a limited set of utility tools. It inspects nested tool
@@ -130,9 +131,10 @@ while in-flight trials finish.
   after taking action, blocks promotion. No interval is reported for a
   partial sample.
 - Completed trials, including failed workflows, are reused. A player or
-  capture error can be retried against the saved build. An observed runtime
-  error or blank view still counts after a successful retry. Valid votes
-  are checked against their screenshots and reused.
+  capture error can be retried against the saved build. The runner saves
+  the opening views before the first player call and records runtime errors
+  as they arrive. A successful retry cannot clear an observed crash or
+  blank view. Valid votes are checked against their screenshots and reused.
 - A completed decision is final. If writing the report or selected role
   was interrupted, `-resume` verifies the decision against the frozen plan
   and restores the files without model credentials, Pi or Chromium. Keep
@@ -141,11 +143,13 @@ while in-flight trials finish.
 An interrupted call can incur charges again. The reported cost describes
 the retained trials and votes, so provider bills can differ after retries.
 
-Older checkpoints used `recommendation` for the preliminary winner. Resuming
-an old search or starting promotion treats it as a nomination and returns
-selection to the incumbent pending new evidence. Older checkpoints lack a
-separate adapter digest. Use the original build and preserve the search
-directory if you need the historical export.
+Older checkpoints used `recommendation` for the preliminary winner.
+Starting promotion treats it as a nomination and returns selection to the
+incumbent pending new evidence. Older checkpoints lack a separate adapter
+digest. Use the original build and preserve the search directory if you
+need the historical export. A change to the browser verifier can invalidate
+`evolve -resume`. You can still use a completed search to nominate a role.
+The promotion workflows always require fresh builds and settled evidence.
 
 The interval describes variation across these tasks under the chosen
 models and conditions. It does not cover alternate model families, player

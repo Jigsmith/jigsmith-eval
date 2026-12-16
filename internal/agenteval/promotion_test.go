@@ -170,6 +170,7 @@ func TestTrainingCannotReadReservedCases(t *testing.T) {
 	}
 	require.NotEmpty(t, followup)
 	for _, c := range []Case{
+		{ID: "reply", Prompt: "Ask me first", QuestionReply: "  " + strings.ToUpper(followup)},
 		{ID: "exposed", Prompt: followup},
 		{ID: cases[0].ID, Prompt: "Different request"},
 		{ID: "copied", Prompt: " \n" + strings.ToUpper(cases[0].Prompt)},
@@ -182,6 +183,11 @@ func TestTrainingCannotReadReservedCases(t *testing.T) {
 		require.ErrorContains(t, Evolve(t.Context(), s, opt, search), "reserved for promotion")
 		require.NoFileExists(t, filepath.Join(opt.OutDir, "evolution.json"))
 	}
+	s.Cases[0] = Case{ID: "unrelated", Prompt: "Ask me first"}
+	s.Defaults.QuestionReply = cases[0].Prompt
+	_, err = RunSuite(t.Context(), s, opt)
+	require.ErrorContains(t, err, "default question reply is reserved")
+	require.ErrorContains(t, Evolve(t.Context(), s, opt, search), "default question reply is reserved")
 }
 
 func TestPromotionReusesCompletedFailures(t *testing.T) {

@@ -49,7 +49,7 @@ type Options struct {
 // results. Setup and storage errors fail the suite. A conversation failure
 // is recorded in its Run so other conversations can continue.
 func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
-	if err := rejectReserved(s.Cases); err != nil {
+	if err := rejectReserved(s.Cases, s.Defaults.QuestionReply); err != nil {
 		return nil, err
 	}
 	return runSuite(ctx, s, opt)
@@ -320,16 +320,21 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 			return r, err
 		}
 	}
-	e.assess(ctx, c, outDir, r)
+	if err := e.assess(ctx, c, outDir, r); err != nil {
+		return r, err
+	}
 	return r, atomicJSON(runPath, r)
 }
 
 // assess grades the saved export in the browser before asking the judge.
-func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
+func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) error {
 	br, j, judging := e.br, e.judge, e.suite.Judge
 	dir := filepath.Join(outDir, r.Dir)
 	var shots []string
 	if br != nil {
+		if e.promotion != nil {
+			br = br.checkpointTrial(dir, c, r)
+		}
 		if r.Browser == nil || len(r.Browser.CaptureErrors) != 0 {
 			before := r.Browser
 			r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
@@ -341,16 +346,16 @@ func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
 				r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Error: "incomplete browser capture"}
 				r.Checks = append(r.Checks, r.Journey.check())
 			}
-			return
+			return nil
 		}
 		if len(c.Workflow) > 0 {
+			if err := br.checkpoint.opening(r.Browser); err != nil {
+				return err
+			}
 			r.Journey = br.play(ctx, c, dir, e.player)
 			r.Journey.Player = e.suite.Player
-			if attempts := r.Journey.Attempts; len(attempts) > 0 {
-				last := attempts[len(attempts)-1]
-				if last.Settled && strings.TrimSpace(last.Text) == "" {
-					r.Browser.recordBlank("final workflow screen")
-				}
+			if r.Journey.BlankFinal {
+				r.Browser.recordBlank("final workflow screen")
 			}
 			r.Browser.Errors = append(r.Browser.Errors, r.Journey.Errors...)
 			r.Checks = append(r.Checks, r.Journey.check())
@@ -375,6 +380,7 @@ func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
 		}
 		r.Judgement = j.Judge(ctx, in)
 	}
+	return nil
 }
 
 func runLine(r *Run) string {

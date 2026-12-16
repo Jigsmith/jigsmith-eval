@@ -55,7 +55,7 @@ func loadNomination(dir string) (*nomination, error) {
 		if err := readJSON(filepath.Join(path, "results.json"), &result); err != nil {
 			return nil, err
 		}
-		if err := rejectReserved(result.Cases); err != nil {
+		if err := rejectReserved(result.Cases, ""); err != nil {
 			return nil, err
 		}
 		if i < len(h.Training)-1 {

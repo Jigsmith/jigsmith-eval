@@ -78,9 +78,10 @@ var widgetViewports = []viewport{
 // browser renders artifacts from the results directory over loopback HTTP, so
 // localStorage and module scripts behave as they do on a real origin.
 type browser struct {
-	root   context.Context
-	cancel func()
-	mu     sync.Mutex // one render at a time keeps memory bounded
+	root       context.Context
+	cancel     func()
+	mu         *sync.Mutex        // one render at a time keeps memory bounded
+	checkpoint *browserCheckpoint // private to one promotion trial
 }
 
 // FindChromium returns a headless Chromium to drive: explicit, then
@@ -122,6 +123,7 @@ func newBrowser(binary string) (*browser, error) {
 	}
 	return &browser{
 		root:   root,
+		mu:     new(sync.Mutex),
 		cancel: func() { cancelRoot(); cancelAlloc() },
 	}, nil
 }
@@ -223,7 +225,7 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 
-	drain := watchErrors(tab, errs, nil)
+	drain := b.watchErrors(tab, errs, nil)
 
 	scheme := "light"
 	if vp.dark {
@@ -268,12 +270,18 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	if err != nil {
 		return measured{}, err
 	}
+	blank := !probe.Visible || !painted
+	if blank {
+		if err := b.checkpoint.blank(vp.name); err != nil {
+			return measured{}, err
+		}
+	}
 	rel := filepath.Join(runDir, vp.name+".png")
 	if err := os.WriteFile(filepath.Join(resultsDir, rel), pixels, 0o644); err != nil {
 		return measured{}, err
 	}
 	return measured{
-		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark, Blank: !probe.Visible || !painted},
+		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark, Blank: blank},
 		background: probe.Background, text: probe.Text, overflow: probe.Overflow,
 	}, nil
 }
@@ -418,7 +426,7 @@ func artifactServer(resultsDir, runDir, file string) *httptest.Server {
 	}))
 }
 
-func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() error {
+func (b *browser) watchErrors(tab context.Context, errs set, action *atomic.Int32) func() error {
 	// Subscribe before navigation. Cancelling the subscription discards
 	// queued events, so consume through a marker before closing the tab.
 	ctx, cancel := context.WithCancel(tab)
@@ -426,7 +434,7 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 	marker := rand.Text()
 	seen := set{}
 	drained := make(chan struct{})
-	var streamErr error
+	var streamErr, checkpointErr error
 	go func() {
 		defer close(drained)
 		for m, err := range messages {
@@ -448,6 +456,9 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 				message := string(m.Type) + ": " + clip(text, 500)
 				if action != nil {
 					message = fmt.Sprintf("after action %d: %s", action.Load(), message)
+				}
+				if _, duplicate := seen[message]; !duplicate && checkpointErr == nil {
+					checkpointErr = b.checkpoint.runtime(message)
 				}
 				seen.add(message)
 			}
@@ -471,9 +482,7 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 		for m := range seen {
 			errs.add(m)
 		}
-		if err == nil {
-			err = streamErr
-		}
+		err = errors.Join(err, streamErr, checkpointErr)
 		if err != nil {
 			return fmt.Errorf("drain browser console: %w", err)
 		}

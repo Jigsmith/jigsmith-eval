@@ -152,3 +152,90 @@ func TestFailedFollowupCannotBeRebuilt(t *testing.T) {
 	require.Equal(t, r, recovered)
 	require.Equal(t, int32(1), sessions.Load())
 }
+
+// Reopen precisely the state on disk while a slow model call is in flight.
+// The clean retry never clicks the button that logged the second exception.
+func TestBrowserFaultsPersistBeforePlayerReturns(t *testing.T) {
+	br := testBrowser(t)
+	root := t.TempDir()
+	s, pairs, _, _ := sample(t)
+	p := pairs[0]
+	p.task.Workflow = []Step{{Goal: "Save", MaxActions: 3, See: []string{"Saved"}}}
+	dir := filepath.Join(root, p.proposed.Dir)
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	const app = `<!doctype html><meta name="viewport" content="width=device-width">
+	<button onclick="console.error('first button failed')">Try</button>
+	<button onclick="this.textContent='Saved'">Save</button>
+	<script>if (innerWidth>1000) throw Error("desktop startup failed")</script>`
+	for _, name := range []string{"export.html", "artifact.html", "events.jsonl"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(app), 0600))
+	}
+	build := *p.proposed
+	build.SourceSize, build.HasWidget, build.Browser, build.Journey = len(app), false, nil, nil
+	require.NoError(t, saveBuild(dir, &build))
+	interrupted := build
+	calls := 0
+	e := evaluators{br: br, suite: s, promotion: &promotionRun{}}
+	e.player = playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		calls++
+		var pending Run
+		require.NoError(t, readJSON(filepath.Join(dir, "run.json"), &pending))
+		require.Contains(t, strings.Join(pending.Browser.Errors, " "), "desktop startup failed")
+		require.Len(t, pending.Browser.Shots, len(viewports))
+		require.NotEmpty(t, pending.Journey.Error)
+		require.False(t, pending.Journey.Passed)
+		if calls == 1 {
+			return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+		}
+		require.Contains(t, strings.Join(pending.Browser.Errors, " "), "first button failed")
+		return plan{}, 0, fmt.Errorf("interrupted")
+	})
+	// assess stops without runOne's final run.json write, as on a hard kill.
+	require.NoError(t, e.assess(t.Context(), p.task, root, &interrupted))
+	require.Equal(t, 2, calls)
+	require.Contains(t, interrupted.Journey.Error, "interrupted")
+
+	e.player = playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 2}}}, 0, nil
+	})
+	done, err := e.resumeTrial(t.Context(), p.task, root, p.proposed)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.True(t, p.proposed.Journey.Passed)
+	require.False(t, completed(p.proposed))
+	found := strings.Join(p.proposed.Browser.Errors, " ")
+	require.Contains(t, found, "desktop startup failed")
+	require.Contains(t, found, "first button failed")
+	var d decision
+	d.check(p)
+	require.Contains(t, strings.Join(d.Reasons, " "), "runtime error")
+}
+
+func TestBrowserBlankFinalIsAlwaysAHardFailure(t *testing.T) {
+	br := testBrowser(t)
+	s, pairs, _, _ := sample(t)
+	for i, delay := range []int{0, 750} {
+		p := pairs[i]
+		root := t.TempDir()
+		p.task.Workflow = []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved"}}}
+		dir := filepath.Join(root, p.proposed.Dir)
+		require.NoError(t, os.MkdirAll(dir, 0700))
+		app := fmt.Sprintf(`<!doctype html><button onclick="this.textContent='Saved';setTimeout(()=>document.body.replaceChildren(),%d)">Save</button>`, delay)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(app), 0600))
+		e := evaluators{br: br, suite: s, promotion: &promotionRun{}, player: playFunc(func(context.Context, observation, string) (plan, float64, error) {
+			return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+		})}
+		require.NoError(t, e.assess(t.Context(), p.task, root, p.proposed))
+		j := p.proposed.Journey
+		require.False(t, j.Passed)
+		require.Empty(t, j.Error)
+		require.True(t, j.BlankFinal)
+		require.FileExists(t, filepath.Join(dir, j.BlankShot))
+		require.Len(t, j.Attempts, 1)
+		require.Equal(t, delay > 0, j.Attempts[0].Settled)
+		require.Equal(t, delay > 0, j.Attempts[0].Shot == j.BlankShot)
+		var d decision
+		d.check(p)
+		require.Contains(t, strings.Join(d.Reasons, " "), "empty render on final workflow screen")
+	}
+}

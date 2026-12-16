@@ -51,7 +51,7 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	defer end()
 	errs := set{}
 	var index atomic.Int32
-	drain := watchErrors(tab, errs, &index)
+	drain := b.watchErrors(tab, errs, &index)
 	// A native alert or confirmation would otherwise stall CDP indefinitely.
 	dialogs := chromedp.Events(tab, page.JavascriptDialogOpening)
 	go func() {
@@ -70,7 +70,7 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	}
 	// A success message can appear before an asynchronous save fails.
 	// Verify the final state after one extra second of page time.
-	if err == nil && len(result.Attempts) > 0 {
+	if err == nil && result.Initial != "" {
 		settle, stop := context.WithTimeout(timed, 15*time.Second)
 		err = session.settle(settle, c, result)
 		stop()
@@ -80,6 +80,11 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	}
 	if closeErr := drain(); err == nil {
 		err = closeErr
+	}
+	if result.BlankFinal {
+		if saveErr := b.checkpoint.blank("final workflow screen"); saveErr != nil {
+			err = saveErr
+		}
 	}
 	result.Errors = errs.sorted(20)
 	if errors.Is(err, errLeftApp) {
@@ -140,10 +145,26 @@ func advance(ctx context.Context, ms float64) error {
 func (b browserSession) settle(ctx context.Context, c Case, j *Journey) error {
 	err := advance(ctx, 1000)
 	if j.Failure != "" || j.Completed != j.Total {
-		if err == nil {
-			_, err = exportDocument(ctx, b.url)
+		if err != nil {
+			return err
 		}
-		return err
+		// Preserve the failed action trace. An immediately blank result
+		// still needs the same independent veto as a delayed blank.
+		var probe pageMeasure
+		pixels, err := captureExport(ctx, b.url, &probe)
+		if err != nil {
+			return err
+		}
+		painted, err := hasContrast(pixels)
+		if err != nil {
+			return err
+		}
+		j.BlankFinal = !painted || !probe.Visible
+		if j.BlankFinal {
+			j.BlankShot = "interaction-blank.png"
+			return os.WriteFile(filepath.Join(b.dir, j.BlankShot), pixels, 0600)
+		}
+		return nil
 	}
 	var view screen
 	if err == nil {
