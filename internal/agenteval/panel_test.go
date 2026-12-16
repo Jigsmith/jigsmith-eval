@@ -145,9 +145,15 @@ exec %q -test.run '^TestPanelPiDouble$' -- --panel-double "$@"
 	require.Equal(t, "A is clearer", v.Reason)
 	require.Equal(t, 0.002, v.CostUSD)
 	require.Equal(t, 1, v.Calls)
+	require.Equal(t, []JudgeSource{{Provider: "one", Model: "gpt-4.1"}}, v.Reported)
 	require.NoError(t, validateSavedVote(v, configs[0], c, dir, a, b))
 	require.Error(t, validateSavedVote(v, configs[1], c, dir, a, b))
 	altered := v
+	altered.Reported = []JudgeSource{{Provider: "two", Model: "gpt-4.1"}}
+	require.ErrorContains(t, validateSavedVote(altered, configs[0], c, dir, a, b), "provider")
+	altered.Reported = []JudgeSource{{Provider: "one", Model: "fallback"}}
+	require.ErrorContains(t, validateSavedVote(altered, configs[0], c, dir, a, b), "model")
+	altered = v
 	altered.Winner = "tie"
 	require.Error(t, validateSavedVote(altered, configs[0], c, dir, a, b))
 	altered = v
@@ -174,6 +180,17 @@ exec %q -test.run '^TestPanelPiDouble$' -- --panel-double "$@"
 			require.NoFileExists(t, file)
 		}
 	}
+	// A fallback can return a fully valid comparison and read the code.
+	// Reject it before the format retry, retaining its reported cost.
+	fallback := strings.Replace(script, "--panel-double", "--panel-double --fallback", 1)
+	require.NoError(t, os.WriteFile(pi, []byte(fallback), 0700))
+	rejected, err := panel[0].Compare(t.Context(), c, dir, a, b)
+	require.ErrorContains(t, err, "Pi reported visual judge model")
+	require.Equal(t, 1, rejected.Calls)
+	require.Equal(t, 0.002, rejected.CostUSD)
+	require.Empty(t, rejected.Winner)
+	require.Equal(t, []JudgeSource{{Provider: "one", Model: "fallback"}}, rejected.Reported)
+
 	// Make the first response malformed. Check that Pi receives the same
 	// attachments both times, including the same card.
 	retry := `#!/bin/sh
@@ -192,6 +209,7 @@ cmp "${0%/*}/first" "${0%/*}/current"
 	retried, err := panel[0].Compare(t.Context(), c, dir, a, b)
 	require.NoError(t, err)
 	require.Equal(t, 2, retried.Calls)
+	require.Equal(t, []JudgeSource{{}, {Provider: "one", Model: "gpt-4.1"}}, retried.Reported)
 	require.InDelta(t, 0.003, retried.CostUSD, 1e-10)
 	require.NoError(t, validateSavedVote(retried, configs[0], c, dir, a, b))
 
@@ -200,6 +218,10 @@ cmp "${0%/*}/first" "${0%/*}/current"
 		calls int
 	}{
 		{`{"role":"assistant","content":"unclear"}`, 2},
+		{`{"role":"assistant","provider":"fallback","content":"unclear"}`, 1},
+		{`{"role":"assistant","model":"fallback","content":"unclear"}`, 1},
+		{`{"role":"assistant","provider":false,"content":"unclear"}`, 1},
+		{`{"role":"assistant","model":null,"content":"unclear"}`, 1},
 		{`{"role":"assistant","stopReason":"error","errorMessage":"offline"}`, 1},
 	} {
 		script := "#!/bin/sh\necho '{\"type\":\"message_end\",\"message\":" + failure.reply + "}'\n"
@@ -257,5 +279,9 @@ func TestPanelPiDouble(t *testing.T) {
 		require.GreaterOrEqual(t, index, 0)
 		code += fmt.Sprint(index)
 	}
-	fmt.Printf(`{"type":"message_end","message":{"role":"assistant","content":"{\"winner\":\"A\",\"reason\":\"A is clearer\",\"code\":\"%s\"}","usage":{"cost":{"total":0.002}}}}`+"\n", code)
+	model := "gpt-4.1"
+	if slices.Contains(os.Args, "--fallback") {
+		model = "fallback"
+	}
+	fmt.Printf(`{"type":"message_end","message":{"role":"assistant","provider":"one","model":"%s","content":"{\"winner\":\"A\",\"reason\":\"A is clearer\",\"code\":\"%s\"}","usage":{"cost":{"total":0.002}}}}`+"\n", model, code)
 }

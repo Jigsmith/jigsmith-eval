@@ -26,6 +26,13 @@ type VisualJudge struct {
 	APIKeyEnv string `yaml:"api_key_env" json:"api_key_env,omitempty"`
 }
 
+// JudgeSource records the identity Pi supplied for a response. Missing
+// fields stay empty so a configured name never passes for reported metadata.
+type JudgeSource struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
 // Vote maps a blind preference back to the roles. The explanation still
 // refers to A and B, so record their order and the exact captures reviewed.
 type Vote struct {
@@ -40,6 +47,7 @@ type Vote struct {
 	Thinking     string         `json:"thinking,omitempty"`
 	OriginalSide string         `json:"original_side"`
 	Evidence     []PanelCapture `json:"evidence"`
+	Reported     []JudgeSource  `json:"reported,omitempty"`
 }
 
 type visualJudge interface {
@@ -162,16 +170,19 @@ func (j piVisualJudge) Compare(ctx context.Context, c Case, dir string, original
 		return v, err
 	}
 	for {
-		raw, cost, err := j.call.text(ctx, string(request), files)
+		reply, err := j.call.invoke(ctx, string(request), files)
 		v.Calls++
-		v.CostUSD += cost
+		v.CostUSD += reply.cost
 		if err != nil {
 			return v, err
 		}
 		if err := ctx.Err(); err != nil {
 			return v, err
 		}
-		choice, reason, err := parseVote(raw, code)
+		if err := v.recordSource(reply); err != nil {
+			return v, err
+		}
+		choice, reason, err := parseVote(reply.text, code)
 		if err == nil {
 			v.Choice, v.Reason = choice, reason
 			v.Winner = voteWinner(choice, v.OriginalSide)
@@ -184,6 +195,35 @@ func (j piVisualJudge) Compare(ctx context.Context, c Case, dir string, original
 		// The call is a value copy, so the next comparison starts fresh.
 		j.call.system += "\nThe last response could not be verified. Check all four digits and return only the required JSON object."
 	}
+}
+
+func (v *Vote) recordSource(reply piReply) error {
+	var src JudgeSource
+	if reply.provider != nil && (json.Unmarshal(reply.provider, &src.Provider) != nil || src.Provider == "") {
+		return errors.New("Pi reported an invalid visual judge provider")
+	}
+	if reply.model != nil && (json.Unmarshal(reply.model, &src.Model) != nil || src.Model == "") {
+		return errors.New("Pi reported an invalid visual judge model")
+	}
+	v.Reported = append(v.Reported, src)
+	return v.verifySources()
+}
+
+// A provider fallback must never count as an independent vote, including
+// after a format retry or when reloading a checkpoint.
+func (v Vote) verifySources() error {
+	if len(v.Reported) > 0 && len(v.Reported) != v.Calls {
+		return errors.New("incomplete visual judge provenance")
+	}
+	for _, src := range v.Reported {
+		if src.Provider != "" && src.Provider != v.Provider {
+			return fmt.Errorf("Pi reported visual judge provider %q, expected %q", src.Provider, v.Provider)
+		}
+		if src.Model != "" && src.Model != v.Model {
+			return fmt.Errorf("Pi reported visual judge model %q, expected %q", src.Model, v.Model)
+		}
+	}
+	return nil
 }
 
 func voteWinner(choice, originalSide string) string {
@@ -205,6 +245,9 @@ func validateSavedVote(v Vote, cfg VisualJudge, c Case, dir string, original, pr
 	if (v.Choice != "A" && v.Choice != "B" && v.Choice != "tie") || v.Winner != voteWinner(v.Choice, v.OriginalSide) ||
 		strings.TrimSpace(v.Reason) == "" || v.Calls < 1 || v.Calls > 2 || v.CostUSD < 0 || math.IsNaN(v.CostUSD) || math.IsInf(v.CostUSD, 0) {
 		return errors.New("invalid saved visual vote")
+	}
+	if err := v.verifySources(); err != nil {
+		return err
 	}
 	_, evidence, err := panelImages(dir, "", c, original, proposed, v.OriginalSide)
 	if err != nil {

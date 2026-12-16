@@ -34,8 +34,6 @@ func keyValue(k string) string {
 	return keys[k]
 }
 
-var errLeftApp = errors.New("workflow left the exported app")
-
 type browserSession struct {
 	action   *atomic.Int32
 	ctx      context.Context
@@ -76,7 +74,7 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 		settle, stop := context.WithTimeout(timed, 15*time.Second)
 		err = advance(settle, 1000)
 		if err == nil {
-			err = session.checkLocation(settle)
+			_, err = exportDocument(settle, session.url)
 		}
 		stop()
 		if err != nil {
@@ -138,17 +136,6 @@ func advance(ctx context.Context, ms float64) error {
 	return errors.New("browser clock stopped")
 }
 
-func (b browserSession) checkLocation(ctx context.Context) error {
-	loc, err := chromedp.Run(ctx, chromedp.Evaluate[string]("location.origin + location.pathname"))
-	if err != nil {
-		return err
-	}
-	if loc != b.url {
-		return errLeftApp
-	}
-	return nil
-}
-
 func (b browserSession) capture(index int) (screen, string, error) {
 	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
 	defer cancel()
@@ -157,18 +144,10 @@ func (b browserSession) capture(index int) (screen, string, error) {
 			return screen{}, "", fmt.Errorf("advance after action %d: %w", index, err)
 		}
 	}
-	// Never send an unrelated destination to the player.
-	if err := b.checkLocation(ctx); err != nil {
-		return screen{}, "", fmt.Errorf("read location after action %d: %w", index, err)
-	}
-	// Capture forces a paint. An animated result can still have opacity
-	// zero until Chromium composites the frame containing the change.
-	png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	// Force a paint before reading the controls, even during animation.
+	png, err := captureExport(ctx, b.url, nil)
 	if err != nil {
 		return screen{}, "", fmt.Errorf("screenshot after action %d: %w", index, err)
-	}
-	if err := b.checkLocation(ctx); err != nil {
-		return screen{}, "", fmt.Errorf("location after screenshot %d: %w", index, err)
 	}
 	view, err := chromedp.Run(ctx, chromedp.Evaluate[screen](controlsJS+"(null)"))
 	if err != nil {

@@ -229,15 +229,10 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		}),
 		chromedp.Navigate(url),
 		chromedp.Sleep(1500*time.Millisecond), // let startup scripts and fonts settle
-		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-			var err error
-			if probe, err = chromedp.Evaluate[pageMeasure](pageProbe)(ctx, t); err != nil {
-				return err
-			}
-			png, err = chromedp.CaptureScreenshot()(ctx, t)
-			return err
-		}),
 	)
+	if err == nil {
+		png, err = captureExport(timed, url, &probe)
+	}
 	if closeErr := drain(); err == nil {
 		err = closeErr
 	}
@@ -255,6 +250,50 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark},
 		background: probe.Background, text: probe.Text, overflow: probe.Overflow, visible: probe.Visible,
 	}, nil
+}
+
+var errLeftApp = errors.New("browser left the exported app")
+
+// Inspect the browser's main frame, independently of the app's JavaScript.
+// Hash and query state can change while staying in the exported document.
+func exportDocument(ctx context.Context, url string) (cdp.LoaderID, error) {
+	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
+	if err != nil {
+		return "", err
+	}
+	frame := tree.FrameTree.Frame
+	location, _, _ := strings.Cut(frame.URL, "?")
+	if frame.UnreachableURL != "" || location != url {
+		return "", errLeftApp
+	}
+	return frame.LoaderID, nil
+}
+
+// Only keep evidence if the same exported document was present on both
+// sides of capture. A navigation can happen even while Chromium paints.
+func captureExport(ctx context.Context, url string, probe *pageMeasure) ([]byte, error) {
+	before, err := exportDocument(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if probe != nil {
+		*probe, err = chromedp.Run(ctx, chromedp.Evaluate[pageMeasure](pageProbe))
+		if err != nil {
+			return nil, err
+		}
+	}
+	png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	if err != nil {
+		return nil, err
+	}
+	after, err := exportDocument(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if before != after {
+		return nil, errLeftApp
+	}
+	return png, nil
 }
 
 func firstLine(s string) string {

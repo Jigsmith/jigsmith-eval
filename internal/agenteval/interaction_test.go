@@ -449,3 +449,51 @@ func TestBrowserUnchangedNativeFieldsDoNotEmitEvents(t *testing.T) {
 		require.Equal(t, "Waiting", a.Text)
 	}
 }
+
+func TestBrowserRejectsRedirectedOpeningAndWidgetCaptures(t *testing.T) {
+	dir := t.TempDir()
+	// The opening phone and dark widget navigate away while other views
+	// legitimately use query and fragment state in the exported document.
+	for file, condition := range map[string]string{
+		"export.html": "(max-width: 600px)",
+		"widget.html": "(prefers-color-scheme: dark)",
+	} {
+		html := `<!doctype html><meta name="viewport" content="width=device-width"><body>My tool<script>
+        history.replaceState({}, "", "?tab=1#details")
+        if (matchMedia("` + condition + `").matches) {
+          if (location.pathname === "/widget.html") {
+            // Make the URL change during the page probe, after the initial
+            // location check. This exercises the check after the screenshot.
+            const getElement = document.elementFromPoint.bind(document)
+            document.elementFromPoint = (...args) => {
+              history.replaceState({}, "", "/empty")
+              return getElement(...args)
+            }
+          } else {
+            setTimeout(() => location.replace("/empty"), 100)
+          }
+        }
+        </script>`
+		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(html), 0600))
+	}
+	j := &fakeJudge{}
+	e := evaluators{br: testBrowser(t), judge: j, suite: &Suite{Judge: &Judging{}}}
+	r := &Run{HasWidget: true}
+	e.assess(t.Context(), Case{}, dir, r)
+	require.Empty(t, j.seen, "never forward redirected content")
+	require.Nil(t, r.Judgement)
+	require.Len(t, r.Browser.CaptureErrors, 2)
+	require.Contains(t, r.Browser.CaptureErrors[0], "phone-light")
+	require.Contains(t, r.Browser.CaptureErrors[1], "widget-dark")
+	for _, msg := range r.Browser.CaptureErrors {
+		require.Contains(t, msg, "left the exported app")
+	}
+	require.Len(t, r.Browser.Shots, 3)
+	for _, shot := range r.Browser.Shots {
+		require.FileExists(t, filepath.Join(dir, shot.File))
+	}
+	for _, file := range []string{"phone-light.png", "widget-dark.png"} {
+		require.NoFileExists(t, filepath.Join(dir, file))
+	}
+	require.Equal(t, statusFail, checkByName(t, r.Checks, "browser_capture").Status)
+}
