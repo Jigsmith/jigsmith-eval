@@ -70,7 +70,9 @@ type Process struct {
 	RereadsAfterSave int `json:"rereads_after_save"`
 
 	// ToolCalls counts started attempts, including nested calls from codemode.
+	// UnstartedToolCalls counts assistant requests without a matching start.
 	// CancelledToolCalls records nested requests cancelled before execution.
+	UnstartedToolCalls map[string]int `json:"unstarted_tool_calls,omitempty"`
 	CancelledToolCalls map[string]int `json:"cancelled_tool_calls,omitempty"`
 
 	// ActionEvents counts Exhibit notifications such as committed saves

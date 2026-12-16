@@ -35,6 +35,7 @@ func unsolicitedActions(c Case, r *Run) []string {
 		}
 	}
 	checkTools(p.ToolCalls, "unrequested tool")
+	checkTools(p.UnstartedToolCalls, "unrequested tool without an execution start")
 	checkTools(p.CancelledToolCalls, "unrequested tool cancelled before execution")
 	for event, count := range events {
 		if event == "" || count <= 0 {

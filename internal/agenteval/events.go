@@ -17,8 +17,9 @@ type eventTracker struct {
 }
 
 type observedCall struct {
-	name string
-	done bool
+	name    string
+	pending bool
+	done    bool
 }
 
 func newEventTracker(p *Process) *eventTracker {
@@ -49,11 +50,12 @@ var readTools = map[string]string{"get_artifact": "artifact", "get_widget": "wid
 func (t *eventTracker) observe(raw []byte) observedEvent {
 	var ev struct {
 		observedEvent
-		ToolName   string          `json:"toolName"`
-		ToolCallID string          `json:"toolCallId"`
-		IsError    bool            `json:"isError"`
-		Message    json.RawMessage `json:"message"`
-		Result     json.RawMessage `json:"result"`
+		ToolName         string          `json:"toolName"`
+		ToolCallID       string          `json:"toolCallId"`
+		ParentToolCallID string          `json:"parentToolCallId"`
+		IsError          bool            `json:"isError"`
+		Message          json.RawMessage `json:"message"`
+		Result           json.RawMessage `json:"result"`
 	}
 	if json.Unmarshal(raw, &ev) != nil || ev.Type == "" {
 		t.p.IncompleteActions = true
@@ -65,7 +67,7 @@ func (t *eventTracker) observe(raw []byte) observedEvent {
 	switch ev.Type {
 	case "agent_settled":
 		for _, call := range t.calls {
-			if !call.done {
+			if !call.done && !call.pending {
 				t.p.IncompleteActions = true
 			}
 		}
@@ -73,8 +75,18 @@ func (t *eventTracker) observe(raw []byte) observedEvent {
 	case "turn_end":
 		t.p.Turns++
 	case "tool_execution_start":
-		if _, seen := t.calls[ev.ToolCallID]; seen || ev.ToolCallID == "" || ev.ToolName == "" {
+		if ev.ToolCallID == "" || ev.ToolName == "" {
 			t.p.IncompleteActions = true
+		}
+		if call, seen := t.calls[ev.ToolCallID]; seen {
+			if !call.pending || call.name != ev.ToolName || ev.ParentToolCallID != "" {
+				t.p.IncompleteActions = true
+			} else {
+				t.p.UnstartedToolCalls[call.name]--
+				if t.p.UnstartedToolCalls[call.name] == 0 {
+					delete(t.p.UnstartedToolCalls, call.name)
+				}
+			}
 		}
 		t.calls[ev.ToolCallID] = observedCall{name: ev.ToolName}
 		t.p.ToolCalls[ev.ToolName]++
@@ -83,7 +95,7 @@ func (t *eventTracker) observe(raw []byte) observedEvent {
 		}
 	case "tool_execution_end":
 		call, ok := t.calls[ev.ToolCallID]
-		if !ok || call.name != ev.ToolName || call.done {
+		if !ok || call.pending || call.name != ev.ToolName || call.done {
 			t.p.IncompleteActions = true
 		}
 		call.done = true
@@ -101,6 +113,21 @@ func (t *eventTracker) observe(raw []byte) observedEvent {
 		t.observeMessage(ev.Message)
 	}
 	return ev.observedEvent
+}
+
+// Count requests as soon as the assistant emits them. A stream can close
+// before the first tool starts or before agent_settled. A matching start
+// moves the request to ToolCalls and leaves any other requests in place.
+func (t *eventTracker) requestTool(id, name string) {
+	if _, seen := t.calls[id]; seen || strings.TrimSpace(id) == "" || strings.TrimSpace(name) == "" {
+		t.p.IncompleteActions = true
+		return
+	}
+	if t.p.UnstartedToolCalls == nil {
+		t.p.UnstartedToolCalls = make(map[string]int)
+	}
+	t.calls[id] = observedCall{name: name, pending: true}
+	t.p.UnstartedToolCalls[name]++
 }
 
 // Pi emits ordinary start/end events for tools invoked from codemode and
@@ -151,8 +178,21 @@ func (t *eventTracker) observeMessage(raw json.RawMessage) {
 			} `json:"cost"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
+	if json.Unmarshal(raw, &msg) != nil {
+		t.p.IncompleteActions = true
 		return
+	}
+	if msg.Role != "assistant" {
+		return
+	}
+	text, parts, err := messageContent(msg.Content)
+	if err != nil {
+		t.p.IncompleteActions = true
+	}
+	for _, part := range parts {
+		if part.Type == "toolCall" {
+			t.requestTool(part.ID, part.Name)
+		}
 	}
 	if msg.Usage != nil {
 		t.p.InputTokens += int64(msg.Usage.Input)
@@ -168,7 +208,7 @@ func (t *eventTracker) observeMessage(raw json.RawMessage) {
 		return
 	}
 	t.providerError = ""
-	if text := strings.TrimSpace(contentText(msg.Content)); text != "" {
+	if text = strings.TrimSpace(text); text != "" {
 		t.lastReply = text
 	}
 }
@@ -176,16 +216,20 @@ func (t *eventTracker) observeMessage(raw json.RawMessage) {
 // contentText flattens a message's content, a string or a list of parts, to
 // its text parts.
 func contentText(raw json.RawMessage) string {
+	text, _, _ := messageContent(raw)
+	return text
+}
+
+type messagePart struct{ Type, Text, ID, Name string }
+
+func messageContent(raw json.RawMessage) (string, []messagePart, error) {
 	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+	if len(raw) == 0 || json.Unmarshal(raw, &s) == nil {
+		return s, nil, nil
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
+	var parts []messagePart
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return "", nil, err
 	}
 	var b strings.Builder
 	for _, p := range parts {
@@ -193,7 +237,7 @@ func contentText(raw json.RawMessage) string {
 			b.WriteString(p.Text)
 		}
 	}
-	return b.String()
+	return b.String(), parts, nil
 }
 
 // keepEvent reports whether an event belongs in the saved event log. Streaming
