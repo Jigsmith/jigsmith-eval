@@ -2,6 +2,7 @@ package agenteval
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,10 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -23,6 +27,8 @@ type BrowserPass struct {
 	Shots []Shot `json:"shots"`
 	// Errors are uncaught exceptions and console errors, across every shot.
 	Errors []string `json:"errors,omitempty"`
+	// CaptureErrors mean the evaluator could not collect required evidence.
+	CaptureErrors []string `json:"capture_errors,omitempty"`
 	// PhoneOverflow is how many CSS pixels the page is wider than a phone
 	// screen; anything over a couple means sideways scrolling.
 	PhoneOverflow   int    `json:"phone_overflow_px"`
@@ -97,6 +103,9 @@ func newBrowser(binary string) (*browser, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(binary),
 		chromedp.Flag("hide-scrollbars", true),
+		// Workflows pause virtual time between actions. Finish painting even
+		// when the compositor is waiting for another animation frame.
+		chromedp.Flag("run-all-compositor-stages-before-draw", true),
 	)
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
 	root, cancelRoot := chromedp.NewContext(allocCtx)
@@ -125,7 +134,7 @@ func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidg
 	for _, vp := range viewports {
 		m, err := b.shoot(ctx, resultsDir, runDir, "export.html", vp, errs)
 		if err != nil {
-			errs.add(vp.name + ": " + err.Error())
+			pass.CaptureErrors = append(pass.CaptureErrors, vp.name+": "+err.Error())
 			continue
 		}
 		pass.Shots = append(pass.Shots, m.shot)
@@ -142,7 +151,7 @@ func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidg
 		for _, vp := range widgetViewports {
 			m, err := b.shoot(ctx, resultsDir, runDir, "widget.html", vp, errs)
 			if err != nil {
-				errs.add(vp.name + ": " + err.Error())
+				pass.CaptureErrors = append(pass.CaptureErrors, vp.name+": "+err.Error())
 				continue
 			}
 			pass.Shots = append(pass.Shots, m.shot)
@@ -187,59 +196,14 @@ const pageProbe = `(() => {
 })()`
 
 func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp viewport, errs set) (measured, error) {
-	// Never serve the results tree. Other runs, agent scratch files and logs
-	// must be inaccessible to scripts in the page being measured.
-	page := filepath.Join(resultsDir, runDir, file)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/favicon.ico" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if r.URL.Path != "/"+file {
-			http.NotFound(w, r)
-			return
-		}
-		http.ServeFile(w, r, page)
-	}))
+	server := artifactServer(resultsDir, runDir, file)
 	defer server.Close()
 	tab, cancel := chromedp.NewContext(b.root, chromedp.WithNewBrowserContext())
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 
-	// Subscribe before navigating so no message from startup is lost. The
-	// subscription buffers; a goroutine drains it until the tab closes.
-	messages := chromedp.Console(tab)
-	var mu sync.Mutex
-	var seen []string
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		for m, err := range messages {
-			if err != nil {
-				return
-			}
-			if m.Type != chromedp.ConsoleError && m.Type != chromedp.ConsoleException {
-				continue
-			}
-			text := firstLine(m.Text)
-			if m.Source == "network" && m.URL != "" && !strings.Contains(text, m.URL) {
-				text += " " + m.URL
-			}
-			mu.Lock()
-			seen = append(seen, string(m.Type)+": "+text)
-			mu.Unlock()
-		}
-	}()
-	defer func() {
-		cancel()
-		<-drained
-		mu.Lock()
-		for _, m := range seen {
-			errs.add(m)
-		}
-		mu.Unlock()
-	}()
+	drain := watchErrors(tab, errs, nil)
 
 	scheme := "light"
 	if vp.dark {
@@ -274,6 +238,9 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 			return err
 		}),
 	)
+	if closeErr := drain(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return measured{}, errors.New("the page did not finish loading in 30s")
@@ -301,14 +268,26 @@ func firstLine(s string) string {
 // browserChecks turns a render into pass/fail checks.
 func browserChecks(p *BrowserPass) []Check {
 	var out []Check
+	incomplete := len(p.CaptureErrors) > 0
+	if incomplete {
+		out = append(out, fail("browser_capture", strings.Join(p.CaptureErrors, " | ")))
+	}
 	if len(p.Errors) > 0 {
 		shown := p.Errors
 		if len(shown) > 3 {
 			shown = shown[:3]
 		}
 		out = append(out, fail("runtime_errors", fmt.Sprintf("%d error(s): %s", len(p.Errors), strings.Join(shown, " | "))))
+	} else if incomplete {
+		out = append(out, skip("runtime_errors", "incomplete browser capture"))
 	} else {
 		out = append(out, pass("runtime_errors", "no exceptions or console errors"))
+	}
+	if incomplete {
+		for _, check := range []string{"renders_content", "phone_layout", "dark_mode_renders"} {
+			out = append(out, skip(check, "incomplete browser capture"))
+		}
+		return out
 	}
 	if !p.Visible {
 		out = append(out, fail("renders_content", "the page drew no text, canvas, SVG or image"))
@@ -329,4 +308,106 @@ func browserChecks(p *BrowserPass) []Check {
 		out = append(out, pass("dark_mode_renders", p.LightBackground+" → "+p.DarkBackground))
 	}
 	return out
+}
+
+func artifactServer(resultsDir, runDir, file string) *httptest.Server {
+	// Never serve the results tree. Other runs, agent scratch files and logs
+	// must be inaccessible to scripts in the page being measured.
+	page := filepath.Join(resultsDir, runDir, file)
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/favicon.ico" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/empty" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<!doctype html><title>Setup</title>"))
+			return
+		}
+		if r.URL.Path != "/"+file {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, page)
+	}))
+}
+
+func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() error {
+	// Subscribe before navigation. Cancelling the subscription discards
+	// queued events, so consume through a marker before closing the tab.
+	ctx, cancel := context.WithCancel(tab)
+	messages := chromedp.Console(ctx)
+	marker := rand.Text()
+	seen := set{}
+	drained := make(chan struct{})
+	var streamErr error
+	go func() {
+		defer close(drained)
+		for m, err := range messages {
+			if err != nil {
+				streamErr = err
+				return
+			}
+			if m.Type == chromedp.ConsoleDebug && m.Text == marker {
+				return
+			}
+			if m.Type != chromedp.ConsoleError && m.Type != chromedp.ConsoleException {
+				continue
+			}
+			text := firstLine(m.Text)
+			if m.Source == "network" && m.URL != "" && !strings.Contains(text, m.URL) {
+				text += " " + m.URL
+			}
+			if len(seen) < 20 {
+				message := string(m.Type) + ": " + clip(text, 500)
+				if action != nil {
+					message = fmt.Sprintf("after action %d: %s", action.Load(), message)
+				}
+				seen.add(message)
+			}
+		}
+		streamErr = errors.New("browser console closed before end of capture")
+	}()
+	return func() error {
+		defer cancel()
+		timeout, stop := context.WithTimeout(ctx, 3*time.Second)
+		defer stop()
+		err := markConsole(timeout, marker)
+		if err != nil {
+			cancel()
+		}
+		select {
+		case <-drained:
+		case <-timeout.Done():
+			cancel()
+			<-drained
+		}
+		for m := range seen {
+			errs.add(m)
+		}
+		if err == nil {
+			err = streamErr
+		}
+		if err != nil {
+			return fmt.Errorf("drain browser console: %w", err)
+		}
+		return nil
+	}
+}
+
+// Use an isolated world so that changes to the app's console cannot hide
+// the marker. Chromium delivers console events in order on this target.
+func markConsole(ctx context.Context, marker string) error {
+	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
+	if err != nil {
+		return err
+	}
+	world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{FrameID: tree.FrameTree.Frame.ID})
+	if err != nil {
+		return err
+	}
+	_, err = chromedp.Call(ctx, runtime.Evaluate, runtime.EvaluateParams{
+		ContextID: world.ExecutionContextID, Expression: fmt.Sprintf("console.debug(%q)", marker),
+	})
+	return err
 }

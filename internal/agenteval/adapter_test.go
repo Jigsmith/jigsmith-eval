@@ -51,7 +51,8 @@ func TestRejectPartialStream(t *testing.T) {
 	}
 }
 
-func TestBrowserScopesStorageAndFilesToOneShot(t *testing.T) {
+func testBrowser(t *testing.T) *browser {
+	t.Helper()
 	if testing.Short() || FindChromium("") == "" {
 		t.Skip("requires Chromium")
 	}
@@ -60,7 +61,12 @@ func TestBrowserScopesStorageAndFilesToOneShot(t *testing.T) {
 		t.Skip("auto-detected Chromium has no usable sandbox on this host")
 	}
 	require.NoError(t, err)
-	defer b.Close()
+	t.Cleanup(b.Close)
+	return b
+}
+
+func TestBrowserScopesStorageAndFilesToOneShot(t *testing.T) {
+	b := testBrowser(t)
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "server.log"), []byte("private"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "export.html"), []byte(`<!doctype html><body>Checking<script>

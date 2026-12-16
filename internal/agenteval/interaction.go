@@ -1,0 +1,278 @@
+package agenteval
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+)
+
+//go:embed prompts/controls.js
+var controlsJS string
+
+var keys = map[string]string{
+	"Tab": kb.Tab, "Enter": kb.Enter, "Escape": kb.Escape, "Space": " ", "Backspace": kb.Backspace,
+	"ArrowLeft": kb.ArrowLeft, "ArrowRight": kb.ArrowRight, "ArrowUp": kb.ArrowUp, "ArrowDown": kb.ArrowDown,
+}
+
+func keyValue(k string) string {
+	if len(k) == 1 && k[0] >= ' ' && k[0] <= '~' {
+		return k
+	}
+	return keys[k]
+}
+
+var errLeftApp = errors.New("workflow left the exported app")
+
+type browserSession struct {
+	action   *atomic.Int32
+	ctx      context.Context
+	url, dir string
+}
+
+func (b *browser) play(ctx context.Context, c Case, dir string, player navigator) *Journey {
+	server := artifactServer(dir, "", "export.html")
+	defer server.Close()
+	tab, cancel := chromedp.NewContext(b.root, chromedp.WithNewBrowserContext())
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	timed, end := context.WithTimeout(tab, 10*time.Minute)
+	defer end()
+	errs := set{}
+	var index atomic.Int32
+	drain := watchErrors(tab, errs, &index)
+	// A native alert or confirmation would otherwise stall CDP indefinitely.
+	dialogs := chromedp.Events(tab, page.JavascriptDialogOpening)
+	go func() {
+		for _, err := range dialogs {
+			if err != nil {
+				return
+			}
+			_, _ = chromedp.Call(tab, page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true})
+		}
+	}()
+	session := browserSession{action: &index, ctx: timed, url: server.URL + "/export.html", dir: dir}
+	result := &Journey{Total: len(c.Workflow)}
+	err := session.open(server.URL, c.Seed)
+	if err == nil {
+		err = result.walk(timed, session, player, c, dir)
+	}
+	// A success message can appear before an asynchronous save fails.
+	// Observe one extra second of page time after the final screenshot.
+	if err == nil && len(result.Attempts) > 0 {
+		settle, stop := context.WithTimeout(timed, 15*time.Second)
+		err = advance(settle, 1000)
+		if err == nil {
+			err = session.checkLocation(settle)
+		}
+		stop()
+		if err != nil {
+			err = fmt.Errorf("settle after last action: %w", err)
+		}
+	}
+	if closeErr := drain(); err == nil {
+		err = closeErr
+	}
+	result.Errors = errs.sorted(20)
+	if errors.Is(err, errLeftApp) {
+		result.Failure = err.Error()
+	} else if err != nil {
+		result.Error = err.Error()
+	}
+	if len(result.Errors) > 0 && result.Failure == "" {
+		result.Failure = "runtime error during interaction"
+	}
+	result.Passed = result.Completed == result.Total && result.Error == "" && result.Failure == ""
+	return result
+}
+
+func (b browserSession) open(origin string, seed *Seed) error {
+	ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
+	defer cancel()
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844)); err != nil {
+		return err
+	}
+	if seed != nil && len(seed.state) > 0 {
+		if err := chromedp.Do(ctx, chromedp.Navigate(origin+"/empty")); err != nil {
+			return err
+		}
+		state, _ := json.Marshal(seed.state)
+		_, err := chromedp.Run(ctx, chromedp.Evaluate[any]("Object.entries("+string(state)+").forEach(([k,v])=>localStorage.setItem(k,v))"))
+		if err != nil {
+			return err
+		}
+	}
+	if err := chromedp.Do(ctx, chromedp.Navigate(b.url), chromedp.Sleep(500*time.Millisecond)); err != nil {
+		return err
+	}
+	_, err := chromedp.Call(ctx, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{Policy: emulation.VirtualTimePolicyPause})
+	return err
+}
+
+// A provider can take seconds to respond. Leave timers paused during that
+// wait so a short-lived Undo button is still there on the player's next turn.
+func advance(ctx context.Context, ms float64) error {
+	ticks := chromedp.Events(ctx, emulation.VirtualTimeBudgetExpired)
+	_, err := chromedp.Call(ctx, emulation.SetVirtualTimePolicy, emulation.SetVirtualTimePolicyParams{
+		Policy: emulation.VirtualTimePolicyPauseIfNetworkFetchesPending, Budget: &ms, MaxVirtualTimeTaskStarvationCount: 100,
+	})
+	if err != nil {
+		return err
+	}
+	for _, err := range ticks {
+		return err
+	}
+	return errors.New("browser clock stopped")
+}
+
+func (b browserSession) checkLocation(ctx context.Context) error {
+	loc, err := chromedp.Run(ctx, chromedp.Evaluate[string]("location.origin + location.pathname"))
+	if err != nil {
+		return err
+	}
+	if loc != b.url {
+		return errLeftApp
+	}
+	return nil
+}
+
+func (b browserSession) capture(index int) (screen, string, error) {
+	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
+	defer cancel()
+	if index > 0 {
+		if err := advance(ctx, 350); err != nil {
+			return screen{}, "", fmt.Errorf("advance after action %d: %w", index, err)
+		}
+	}
+	// Never send an unrelated destination to the player.
+	if err := b.checkLocation(ctx); err != nil {
+		return screen{}, "", fmt.Errorf("read location after action %d: %w", index, err)
+	}
+	// Capture forces a paint. An animated result can still have opacity
+	// zero until Chromium composites the frame containing the change.
+	png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	if err != nil {
+		return screen{}, "", fmt.Errorf("screenshot after action %d: %w", index, err)
+	}
+	if err := b.checkLocation(ctx); err != nil {
+		return screen{}, "", fmt.Errorf("location after screenshot %d: %w", index, err)
+	}
+	view, err := chromedp.Run(ctx, chromedp.Evaluate[screen](controlsJS+"(null)"))
+	if err != nil {
+		return screen{}, "", fmt.Errorf("read screen after action %d: %w", index, err)
+	}
+	name := fmt.Sprintf("interaction-%03d.png", index)
+	return view, name, os.WriteFile(filepath.Join(b.dir, name), png, 0600)
+}
+
+func inside(view screen, x, y int) bool {
+	return x >= 0 && x < view.Width && y >= 0 && y < view.Height
+}
+
+// Only typed, bounded inputs cross into Chromium. An invalid choice is
+// feedback for the next turn, distinct from an infrastructure error.
+func (b browserSession) act(a action, view screen) (string, error) {
+	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
+	defer cancel()
+	b.action.Add(1)
+	if a.Op == "reload" {
+		// The page is paused. Request the navigation first, then let
+		// Chromium run the load handlers before checking restored state.
+		loaded := chromedp.Events(ctx, page.LoadEventFired)
+		if _, err := chromedp.Call(ctx, page.Reload, page.ReloadParams{}); err != nil {
+			return "", err
+		}
+		if err := advance(ctx, 500); err != nil {
+			return "", err
+		}
+		for _, err := range loaded {
+			return "", err
+		}
+		return "", errors.New("browser closed during reload")
+	}
+	if a.Op == "wait" {
+		return "", advance(ctx, 600)
+	}
+	if a.Op == "scroll" {
+		// Both deltas are mandatory for a wheel event. The generated
+		// DispatchMouseEventParams omits a zero horizontal delta.
+		wheel := cdp.Command[map[string]any, cdp.Empty]{Method: input.CommandDispatchMouseEvent}
+		_, err := chromedp.Call(ctx, wheel, map[string]any{
+			"type": chromedp.MouseWheel, "x": view.Width / 2, "y": view.Height / 2, "deltaX": 0, "deltaY": *a.Y,
+		})
+		return "", err
+	}
+	if a.Op == "press" {
+		return "", chromedp.Do(ctx, chromedp.KeyEvent(keyValue(a.Text)))
+	}
+	if a.Op == "drag" {
+		if !inside(view, *a.X, *a.Y) || !inside(view, *a.EndX, *a.EndY) {
+			return "Drag outside viewport", nil
+		}
+		return "", drag(ctx, a)
+	}
+	if a.ID == 0 {
+		if !inside(view, *a.X, *a.Y) {
+			return "Click outside viewport", nil
+		}
+		return "", chromedp.Do(ctx, chromedp.MouseClickXY(float64(*a.X), float64(*a.Y)))
+	}
+	if a.ID > len(view.Controls) {
+		return "Unknown control", nil
+	}
+	control := view.Controls[a.ID-1]
+	arg, _ := json.Marshal(map[string]any{"id": a.ID, "op": a.Op, "text": a.Text, "kind": control.Kind, "label": control.Label})
+	type target struct {
+		X, Y    float64
+		Problem string
+		Handled bool
+	}
+	t, err := chromedp.Run(ctx, chromedp.Evaluate[target](controlsJS+"("+string(arg)+")"))
+	if err != nil || t.Problem != "" || t.Handled {
+		return t.Problem, err
+	}
+	if err = chromedp.Do(ctx, chromedp.MouseClickXY(t.X, t.Y)); err != nil || a.Op == "click" {
+		return "", err
+	}
+	if err = chromedp.Do(ctx, chromedp.KeyEvent("a", chromedp.KeyModifiers(chromedp.ModifierCtrl))); err != nil {
+		return "", err
+	}
+	if a.Text == "" {
+		return "", chromedp.Do(ctx, chromedp.KeyEvent(kb.Backspace))
+	}
+	_, err = chromedp.Call(ctx, input.InsertText, input.InsertTextParams{Text: a.Text})
+	return "", err
+}
+
+func drag(ctx context.Context, a action) error {
+	for i := 0; i <= 10; i++ {
+		kind, buttons := chromedp.MouseMoved, int64(1)
+		if i == 0 {
+			kind = chromedp.MousePressed
+		}
+		if i == 10 {
+			kind, buttons = chromedp.MouseReleased, 0
+		}
+		_, err := chromedp.Call(ctx, input.DispatchMouseEvent, input.DispatchMouseEventParams{
+			Type: kind, Button: input.MouseButtonLeft, Buttons: buttons, ClickCount: 1,
+			X: float64(*a.X + (*a.EndX-*a.X)*i/10), Y: float64(*a.Y + (*a.EndY-*a.Y)*i/10),
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

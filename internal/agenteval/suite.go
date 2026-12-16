@@ -10,7 +10,7 @@
 //
 //   - deterministic checks of the guidance every artifact should follow
 //     (checks.go) and of UI consistency (consistency.go);
-//   - an optional render in headless Chromium (browser.go);
+//   - Chromium renders and optional interactive workflows (browser.go, interaction.go);
 //   - an optional model acting as judge (judge.go).
 //
 // Results are written to a directory as JSON, a markdown summary and an HTML
@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,6 +37,8 @@ type Suite struct {
 	Name        string    `yaml:"name" json:"name"`
 	Description string    `yaml:"description" json:"description,omitempty"`
 	Defaults    Defaults  `yaml:"defaults" json:"defaults"`
+	Player      *Player   `yaml:"player" json:"player,omitempty"`
+	CaseFiles   []string  `yaml:"case_files" json:"-"`
 	Judge       *Judging  `yaml:"judge" json:"judge,omitempty"`
 	Variants    []Variant `yaml:"variants" json:"variants"`
 	Cases       []Case    `yaml:"cases" json:"cases"`
@@ -100,6 +103,8 @@ type Case struct {
 	Followups []string `yaml:"followups" json:"followups,omitempty"`
 	// Requirements are plain-language statements the judge checks one by one.
 	Requirements []string `yaml:"requirements" json:"requirements,omitempty"`
+	// Workflow verifies outcomes through the exported interface.
+	Workflow []Step `yaml:"workflow" json:"workflow,omitempty"`
 	// Expect drives the deterministic checks that depend on the case.
 	Expect Expect `yaml:"expect" json:"expect"`
 
@@ -244,22 +249,42 @@ const (
 
 var caseIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-// LoadSuite reads a suite file, resolves Extends between variants, applies the
-// defaults and validates the result.
-func LoadSuite(path string) (*Suite, error) {
+func loadYAML(path string, out any) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var s Suite
 	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
 	dec.KnownFields(true) // a misspelled key is a mistake, not a default
-	if err := dec.Decode(&s); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if err := dec.Decode(out); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	s.dir, err = filepath.Abs(filepath.Dir(path))
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("%s: expected one YAML document", path)
+	}
+	return nil
+}
+
+// LoadSuite reads inline cases and ordered case files, then validates them together.
+func LoadSuite(path string) (*Suite, error) {
+	var s Suite
+	if err := loadYAML(path, &s); err != nil {
+		return nil, err
+	}
+	dir, err := filepath.Abs(filepath.Dir(path))
 	if err != nil {
 		return nil, err
+	}
+	s.dir = dir
+	for _, file := range s.CaseFiles {
+		var cases []Case
+		if err := loadYAML(s.Path(file), &cases); err != nil {
+			return nil, err
+		}
+		if len(cases) == 0 {
+			return nil, fmt.Errorf("empty case file %q", file)
+		}
+		s.Cases = append(s.Cases, cases...)
 	}
 	if err := s.normalize(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -284,6 +309,9 @@ func (s *Suite) normalize() error {
 		return errors.New("suite needs at least one variant and one case")
 	}
 
+	if p := s.Player; p != nil && (strings.TrimSpace(p.Provider) == "" || strings.TrimSpace(p.Model) == "") {
+		return errors.New("player needs a provider and model")
+	}
 	byName := map[string]int{}
 	for i, v := range s.Variants {
 		if !caseIDPattern.MatchString(v.Name) {
@@ -323,6 +351,14 @@ func (s *Suite) normalize() error {
 		seen[c.ID] = true
 		if strings.TrimSpace(c.Prompt) == "" {
 			return fmt.Errorf("case %q needs a prompt", c.ID)
+		}
+		if len(c.Workflow) > 16 {
+			return fmt.Errorf("case %q: at most 16 workflow steps", c.ID)
+		}
+		for j := range c.Workflow {
+			if err := c.Workflow[j].validate(s.Player); err != nil {
+				return fmt.Errorf("case %q step %d: %w", c.ID, j+1, err)
+			}
 		}
 		switch c.Expect.Bar {
 		case "":

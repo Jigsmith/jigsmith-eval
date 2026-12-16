@@ -72,8 +72,22 @@
 <td>{{printf "%.1f" .ToolCalls}}</td><td>{{printf "%.1f" .ToolErrors}}</td><td>{{.Questions}}</td><td>{{printf "%.1f" .Rereads}}</td></tr>
 {{end}}
 </table>
-<p class="muted">Checks: share of applicable deterministic checks passed. Consistency: styling-discipline heuristic, 0–1. Judge: mean of the four judge dimensions mapped to 0–1. Rereads: get_artifact/get_widget straight after saving the same thing.</p>
+<p class="muted">Checks: share of applicable deterministic checks passed. Consistency: styling-discipline heuristic, 0–1. Judge: mean of the applicable judge dimensions mapped to 0–1. Rereads: get_artifact/get_widget straight after saving the same thing.</p>
 </section>
+
+{{if .HasWorkflows}}
+<h2>Browser workflows</h2>
+<section class="panel scroll">
+<table>
+<tr><th>variant</th><th>passed</th><th>steps completed</th><th>actions</th><th>unchanged or invalid</th><th>player calls</th><th>player cost</th><th>incomplete</th></tr>
+{{range .Rows}}{{if or .Workflows .IncompleteWorkflows}}
+<tr><td><strong>{{.Name}}</strong></td><td>{{.PassedWorkflows}}/{{.Workflows}}</td><td>{{.CompletedSteps}}/{{.Steps}}</td>
+<td>{{.Actions}}</td><td>{{.Ineffective}}</td><td>{{.PlayerCalls}}</td><td>{{usd .PlayerCostUSD}}</td><td>{{.IncompleteWorkflows}}</td></tr>
+{{end}}{{end}}
+</table>
+<p class="muted">A workflow passes when every step succeeds without a runtime error. Incomplete evaluations are excluded from pass rates. Unchanged actions leave the observed text, controls and scroll position the same. They may still change the image.</p>
+</section>
+{{end}}
 
 {{if .HasJudge}}
 <h2>Judge dimensions (1–5)</h2>
@@ -102,6 +116,7 @@
 
 — follow-up {{$i}} —
 {{$f}}{{end}}</pre>
+    {{if .Case.Workflow}}<ol>{{range .Case.Workflow}}<li>{{if .Reload}}Reload{{else}}{{.Goal}}{{end}}{{range .See}}<div>Show <code>{{.}}</code></div>{{end}}{{range .Absent}}<div>Hide <code>{{.}}</code></div>{{end}}</li>{{end}}</ol>{{end}}
     {{if .Case.Requirements}}<ul>{{range .Case.Requirements}}<li>{{.}}</li>{{end}}</ul>{{end}}
   </details>
   <div class="grid">
@@ -125,6 +140,7 @@
           <span class="chip">checks {{pct .CheckRate}}</span>
           {{if .Consistency}}<span class="chip">consistency {{num .Consistency.Score}}</span>{{end}}
           {{if .Judgement}}{{if .Judgement.Error}}<span class="chip error">judge failed</span>{{else}}<span class="chip">judge {{num .Judgement.Overall}}</span><span class="chip">reqs {{pct .Judgement.RequirementsMet}}</span>{{end}}{{end}}
+          {{with .Journey}}<span class="chip {{if not .Passed}}error{{end}}">workflow {{.Outcome}} · {{.Completed}}/{{.Total}} steps</span>{{end}}
           <span class="chip">{{usd .Process.CostUSD}}</span>
           <span class="chip">{{printf "%.0f" .Duration}}s</span>
           <span class="chip">{{.Process.TotalToolCalls}} tools</span>
@@ -132,10 +148,29 @@
         </div>
         {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
         {{with failed .}}<ul class="failed">{{range .}}<li><strong>{{.Name}}</strong>{{if .Detail}}: {{.Detail}}{{end}}</li>{{end}}</ul>{{end}}
+        {{$dir := .Dir}}
+        {{with .Journey}}
+        <details>
+          <summary>Interaction trace · {{len .Attempts}} actions · {{.Ineffective}} unchanged or invalid</summary>
+          <p class="muted">{{with .Player}}{{.Provider}}/{{.Model}} · {{end}}{{.Calls}} calls · {{usd .CostUSD}}</p>
+          {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+          {{if .Initial}}<a href="{{$dir}}/{{.Initial}}">Starting screen</a>{{end}}
+          <ol>{{range .Attempts}}
+            <li><a href="{{$dir}}/{{.Shot}}">Step {{.Step}} · {{.Action.Op}}</a> {{.Label}}
+              {{if .Problem}}<span class="error">{{.Problem}}</span>{{else if .Completed}}✓ verified{{else if .Unchanged}}<span class="muted">unchanged</span>{{end}}
+              <details><summary>Input and response</summary>
+                <a href="{{$dir}}/{{.Shot}}"><img src="{{$dir}}/{{.Shot}}" alt="Screen after {{.Action.Op}}" width="195" loading="lazy"></a>
+                <pre>{{action .Action}}
+{{.Text}}</pre></details>
+            </li>
+          {{end}}</ol>
+          {{range .Errors}}<pre class="error">{{.}}</pre>{{end}}
+        </details>
+        {{end}}
         {{if .Judgement}}{{if .Judgement.Error}}<details><summary>Judge error</summary><pre>{{.Judgement.Error}}
 {{.Judgement.Raw}}</pre></details>{{else}}
         <p>{{.Judgement.Summary}}</p>
-        <details><summary>Judge detail</summary>
+        <details><summary>Judge detail{{if gt .Judgement.Calls 1}} · {{.Judgement.Calls}} calls{{end}}</summary>
           <ul>{{range .Judgement.Dimensions}}<li><strong>{{.Name}} {{.Score}}/5</strong> — {{.Reason}}</li>{{end}}</ul>
           {{if .Judgement.Requirements}}<ul>{{range .Judgement.Requirements}}<li class="{{if .Met}}met{{else}}unmet{{end}}">{{if .Met}}✓{{else}}✗{{end}} {{.Requirement}} — {{.Reason}}</li>{{end}}</ul>{{end}}
         </details>{{end}}{{end}}

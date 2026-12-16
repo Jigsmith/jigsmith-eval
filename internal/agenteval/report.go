@@ -116,33 +116,38 @@ func LoadResults(outDir string, dirs ...string) (*Results, error) {
 // Summary is the aggregated view of a Results, shared by both reports.
 type Summary struct {
 	*Results
-	Rows       []VariantRow
-	CheckNames []string
-	CaseRows   []CaseRow
-	Dimensions []string
-	HasJudge   bool
-	HasBrowser bool
+	Rows         []VariantRow
+	CheckNames   []string
+	CaseRows     []CaseRow
+	Dimensions   []string
+	HasJudge     bool
+	HasBrowser   bool
+	HasWorkflows bool
 }
 
 // VariantRow aggregates every run of one variant.
 type VariantRow struct {
 	VariantRecord
-	Runs          int
-	Completed     int
-	CheckRate     float64
-	Consistency   float64
-	JudgeOverall  float64
-	JudgeDims     map[string]float64
-	Requirements  float64
-	CostUSD       float64 // mean per run
-	JudgeCostUSD  float64 // total
-	Tokens        float64 // mean input+output per run
-	Seconds       float64
-	ToolCalls     float64
-	ToolErrors    float64
-	Questions     int
-	Rereads       float64
-	CheckPassRate map[string]float64 // check name → pass share; absent when it never applied
+	Runs                                            int
+	Completed                                       int
+	CheckRate                                       float64
+	Consistency                                     float64
+	JudgeOverall                                    float64
+	JudgeDims                                       map[string]float64
+	Requirements                                    float64
+	CostUSD                                         float64 // mean per run
+	JudgeCostUSD                                    float64 // total
+	Workflows, PassedWorkflows, IncompleteWorkflows int
+	Steps, CompletedSteps                           int
+	Actions, Ineffective, PlayerCalls               int
+	PlayerCostUSD                                   float64
+	Tokens                                          float64 // mean input+output per run
+	Seconds                                         float64
+	ToolCalls                                       float64
+	ToolErrors                                      float64
+	Questions                                       int
+	Rereads                                         float64
+	CheckPassRate                                   map[string]float64 // check name → pass share; absent when it never applied
 }
 
 // CaseRow is one case across every variant.
@@ -166,6 +171,10 @@ func Summarize(res *Results) *Summary {
 		byVariant[r.Variant] = append(byVariant[r.Variant], r)
 		if r.Judgement != nil && r.Judgement.Error == "" {
 			s.HasJudge = true
+		}
+		if r.Journey != nil {
+			s.HasWorkflows = true
+			s.Dimensions = workflowDimensions
 		}
 		if r.Browser != nil {
 			s.HasBrowser = true
@@ -211,6 +220,22 @@ func aggregate(v VariantRecord, runs []*Run) VariantRow {
 		if r.SourceSize > 0 {
 			row.Completed++
 		}
+		if j := r.Journey; j != nil {
+			if j.Error != "" {
+				row.IncompleteWorkflows++
+			} else {
+				row.Workflows++
+				if j.Passed {
+					row.PassedWorkflows++
+				}
+				row.Steps += j.Total
+				row.CompletedSteps += j.Completed
+			}
+			row.Actions += len(j.Attempts)
+			row.Ineffective += j.Ineffective
+			row.PlayerCalls += j.Calls
+			row.PlayerCostUSD += j.CostUSD
+		}
 		row.Questions += r.Process.Questions
 		if r.Judgement != nil {
 			row.JudgeCostUSD += r.Judgement.CostUSD
@@ -245,7 +270,7 @@ func aggregate(v VariantRecord, runs []*Run) VariantRow {
 	}
 	row.JudgeOverall = judged(func(j *Judgement) float64 { return j.Overall })
 	row.Requirements = judged(func(j *Judgement) float64 { return j.RequirementsMet })
-	for _, d := range judgeDimensions {
+	for _, d := range workflowDimensions {
 		row.JudgeDims[d] = judged(func(j *Judgement) float64 {
 			if s, ok := j.score(d); ok {
 				return float64(s)
@@ -283,7 +308,7 @@ func meanOf(runs []*Run, f func(*Run) float64) float64 {
 // (matches:, uses:, …) follow alphabetically.
 var standardChecks = []string{
 	"document_basics", "dark_mode", "colors_in_custom_properties", "artifact_bar", "storage_contract",
-	"pinned_dependencies", "widget", "persistence", "seed_changed", "keeps_saved_data", "no_new_origins", "runtime_errors", "renders_content", "phone_layout", "dark_mode_renders",
+	"pinned_dependencies", "widget", "persistence", "seed_changed", "keeps_saved_data", "no_new_origins", "browser_capture", "runtime_errors", "renders_content", "phone_layout", "dark_mode_renders", "workflow",
 }
 
 func orderedChecks(present map[string]bool) []string {
@@ -320,6 +345,25 @@ func (s *Summary) Markdown() string {
 		fmt.Fprintf(&b, "| %s | %s | %d/%d | %s | %s | %s | %s | $%.4f | %.0f | %.0fs | %.1f | %.1f | %d | %.1f |\n",
 			r.Name, r.Provider+"/"+r.Model, r.Completed, r.Runs, Pct(r.CheckRate), Num(r.Consistency), Num(r.JudgeOverall), Pct(r.Requirements),
 			r.CostUSD, r.Tokens, r.Seconds, r.ToolCalls, r.ToolErrors, r.Questions, r.Rereads)
+	}
+	if s.HasWorkflows {
+		b.WriteString("\n## Browser workflows\n\n| variant | passed | steps completed | actions | unchanged or invalid | player calls | player cost | incomplete |\n")
+		b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
+		for _, r := range s.Rows {
+			if r.Workflows+r.IncompleteWorkflows > 0 {
+				fmt.Fprintf(&b, "| %s | %d/%d | %d/%d | %d | %d | %d | $%.4f | %d |\n", r.Name, r.PassedWorkflows, r.Workflows, r.CompletedSteps, r.Steps, r.Actions, r.Ineffective, r.PlayerCalls, r.PlayerCostUSD, r.IncompleteWorkflows)
+			}
+		}
+		b.WriteString("\n")
+		for _, r := range s.Runs {
+			if j := r.Journey; j != nil {
+				detail := j.Outcome()
+				if !j.Passed {
+					detail += " — " + j.check().Detail
+				}
+				fmt.Fprintf(&b, "- [%s / %s #%d](%s/run.json) · %d/%d steps · %s\n", r.Variant, r.Case, r.Repetition, r.Dir, j.Completed, j.Total, detail)
+			}
+		}
 	}
 	if s.HasJudge {
 		b.WriteString("\n## Judge dimensions (1–5)\n\n| variant |")
@@ -436,6 +480,10 @@ var reportTemplate = template.Must(template.New("").Funcs(template.FuncMap{
 			}
 		}
 		return ""
+	},
+	"action": func(a action) string {
+		b, _ := json.Marshal(a)
+		return string(b)
 	},
 	"join": strings.Join,
 	"usd":  func(v float64) string { return fmt.Sprintf("$%.4f", v) },

@@ -107,11 +107,17 @@ func evolve(ctx context.Context, s *Suite, opt Options, search Evolution, run ev
 			opt.Chromium = "off"
 		}
 	}
+	if s.hasWorkflows() && opt.Chromium == "off" {
+		return fmt.Errorf("workflow cases require Chromium")
+	}
 	base := s.Variants[0]
 	if search.ModelMutation && (base.Provider == "exhibit-mock" || base.Model == "") {
 		return fmt.Errorf("model mutation needs a real base model")
 	}
 	if err := opt.prepare(ctx); err != nil {
+		return err
+	}
+	if _, err := s.workflowPlayer(opt); err != nil {
 		return err
 	}
 	role, err := variantRolePrompt(s, base, opt.info.Role)
@@ -158,7 +164,7 @@ func (e experiment) evolve(ctx context.Context, state *history, search Evolution
 		var err error
 		if search.ModelMutation && len(ranked) > 0 {
 			best := challenger(ranked)
-			if best.Completed > 0 {
+			if best.Completed > 0 && best.FailedWorkflows == 0 {
 				proposal, cost, err = propose(ctx, opt, train.Variants[0], e.role, best)
 				if err != nil {
 					return err
@@ -184,6 +190,10 @@ func (e experiment) evolve(ctx context.Context, state *history, search Evolution
 		return nil
 	}
 	if state.Validation == nil {
+		best := challenger(ranked)
+		if best.FailedWorkflows > 0 {
+			return fmt.Errorf("no challenger passed every training workflow. Holdout unused. Resume with more generations or inspect the training report")
+		}
 		// Freeze before any held-out data is visible, even if the run is interrupted.
 		if err := ctx.Err(); err != nil {
 			return err
@@ -192,7 +202,6 @@ func (e experiment) evolve(ctx context.Context, state *history, search Evolution
 		if err := state.save(opt.OutDir); err != nil {
 			return err
 		}
-		best := challenger(ranked)
 		pair := []candidate{{ID: "control", Origin: "control"}, {ID: best.ID, Clauses: best.Clauses, Origin: "finalist"}}
 		validation, err := e.compare(ctx, held, "holdout", pair)
 		if err != nil {
@@ -224,7 +233,7 @@ func improved(ranked []candidate, count int) bool {
 	best := ranked[0]
 	for _, c := range ranked {
 		if c.ID == "control" {
-			return best.Completed == count && c.Completed == count && best.Fitness > c.Fitness && best.Checks >= c.Checks
+			return best.FailedWorkflows == 0 && best.Completed == count && c.Completed == count && best.Fitness > c.Fitness && best.Checks >= c.Checks
 		}
 	}
 	return false
@@ -267,6 +276,9 @@ func (e experiment) compare(ctx context.Context, s Suite, label string, pop []ca
 	g.Ranked = pop
 	for _, r := range res.Runs {
 		g.Cost += r.Process.CostUSD
+		if r.Journey != nil {
+			g.Cost += r.Journey.CostUSD
+		}
 		if r.Judgement != nil {
 			g.Cost += r.Judgement.CostUSD
 		}

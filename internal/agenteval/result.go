@@ -48,6 +48,7 @@ type Run struct {
 	Checks      []Check      `json:"checks"`
 	Consistency *Consistency `json:"consistency,omitempty"`
 	Browser     *BrowserPass `json:"browser,omitempty"`
+	Journey     *Journey     `json:"journey,omitempty"`
 	Judgement   *Judgement   `json:"judgement,omitempty"`
 }
 

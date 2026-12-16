@@ -19,6 +19,7 @@ git clone https://github.com/momja/exhibit-eval.git
 cd exhibit-eval
 make build test
 bin/exhibit-eval list evals/artifacts/suite.yaml
+bin/exhibit-eval list evals/workflows/suite.yaml
 ```
 
 ## Run without API keys
@@ -52,6 +53,26 @@ To add screenshots, run `bin/exhibit-eval run evals/smoke/suite.yaml` with a
 working Chromium installation. `make integration` exercises both repositories
 through the local [adapter protocol](docs/adapter.md).
 
+## Exercise a generated app
+
+The [browser workflows](docs/workflows.md) give an independent Pi player a
+task and a rendered interface. The harness checks visible outcomes after
+each action, tests saved state across reloads and records runtime errors.
+The report links each action to a screenshot and separates verified task
+completion from the judge's assessment of interaction quality.
+
+The suite includes 49 tasks. Start with one case using a working Chromium
+installation and a private file containing `OPENCODE_API_KEY`. These model
+calls can incur charges.
+
+```sh
+bin/exhibit-eval run -env-file ~/.config/exhibit-dev/opencode.env \
+  -cases station-tally evals/workflows/suite.yaml
+```
+
+See [how to write a case](docs/workflows.md#define-a-suite) to add a workflow
+to an existing suite or share cases between suites.
+
 ## Evolve a prompt
 
 Use the same environment to exercise selection, crossover, mutation and
@@ -76,7 +97,8 @@ how to evaluate a proposed change on fresh requests.
   a different experiment.
 - `challenger.md` and `selected.md` contain complete role overrides. A
   challenger must outperform the control on training and held-out cases
-  without reducing check pass rates to be recommended.
+  without reducing check pass rates to be recommended. In a workflow
+  experiment it also has to pass every required task in both rounds.
 
 Run only trusted adapters, extensions and suites. Browser checks execute
 generated HTML and can access the network. Protect output directories, which

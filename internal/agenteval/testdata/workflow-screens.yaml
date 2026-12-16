@@ -1,0 +1,251 @@
+# Plausible visible results at each checkpoint. These are test fixtures for
+# the verifier only. The builder, player and judge never receive this file.
+station-tally:
+  - &two "Passengers aboard\n2\nTwo boarded"
+  - *two
+  - "Passengers aboard\n1\nTwo boarded, one left"
+  - "Passengers aboard\n0\nReset"
+
+math-tip-split:
+  - "Tip $33.73\nTotal $221.13\nBefore tip $37.48\nEach $44.23"
+  - "Tip $37.48\nTotal $224.88\nBefore tip $37.48\nEach $44.98"
+  - "Tip $37.48\nTotal $224.88\nBefore tip $46.85\nEach $56.22"
+math-recipe-scale:
+  - &flour "Flour\n480 g → 360 g\nMultiplier 0.75"
+  - *flour
+  - "Flour\n480 g → 900 g\nMultiplier 1.875"
+math-length-convert:
+  - "3.11 mi\n5 km · 5,000 m · 16,404.20 ft"
+  - "6.52 mi\n10.5 km · 10,500 m · 34,448.82 ft"
+  - "16.90 km\n10.5 mi · 16,898.11 m · 55,440 ft"
+math-compound-interest:
+  - "Balance $56,302.54\nContributed $40,100.00\nInterest $16,202.54"
+  - "Balance $128,445.75\nContributed $67,700.00\nInterest $60,745.75"
+math-csv-stats:
+  - "Rows\n4\nSum\n80\nMean\n20\nMin\n9\nMax\n31"
+  - "Rows\n5\nSum\n121\nMean\n24.2\nMin\n9\nMax\n41"
+math-line-dedupe:
+  - "apple\nbanana\ndate\nfig\npear\n5 unique · 2 duplicates"
+  - "apple\nbanana\ncherry\ndate\nfig\npear\n6 unique · 3 duplicates"
+math-word-stats:
+  - "10 words\n3 sentences\n62 characters\nTop word\ncopper"
+  - "12 words\n4 sentences\n63 characters\nTop word\namber"
+math-base-convert:
+  - "Binary 11111101001\nOctal 3751\nHex 7E9"
+  - "Binary 111111111111\nOctal 7777\nHex FFF"
+  - "Invalid decimal number"
+math-shift-hours:
+  - "09:15 – 14:45\n5h 30m · 5.50"
+  - &shifts "5h 30m · 5.50\n2h 45m · 2.75\nTotal 8h 15m · 8.25"
+  - *shifts
+  - "Total 2h 45m · 2.75"
+math-profit-margin:
+  - "$24.45\nMargin 36.36%\nMarkup 57.13%\nRevenue $201.75\nProfit $73.35"
+  - "$42.20\nMargin 49.65%\nMarkup 98.60%\nRevenue $255.00\nProfit $126.60"
+  - "$42.20\nMargin 49.65%\nMarkup 98.60%\nRevenue $340.00\nProfit $168.80"
+math-image-resize:
+  - "1,248 × 702\n50.0%"
+  - "832 × 468\n33.3%"
+  - "1,200 × 800\n40.0%"
+math-matrix-inverse:
+  - "Determinant 10\n0.40 −0.20\n−0.50 0.50"
+  - "Determinant 14\n0.29 −0.14\n−0.21 0.36"
+  - "Determinant 0\nSingular matrix"
+
+organize-project-delete-undo:
+  - "Recoat the cedar gate\nHarbor Shed · High · Backlog"
+  - &projects "Recoat the cedar gate\nHarbor Shed · High · Backlog\nLabel the seed envelopes\nHarbor Shed · Low · Backlog"
+  - *projects
+  - "Label the seed envelopes\nHarbor Shed · Low · Backlog\nUndo"
+  - *projects
+organize-pantry-low-stock:
+  - &paprika "Smoked paprika\nSpice rack · 2"
+  - &pantry "Smoked paprika\nSpice rack · 2\nBlack turtle beans\nBasement shelf · 7"
+  - *pantry
+  - *paprika
+  - "Smoked paprika\nSpice rack · 1"
+organize-vinyl-sort-filter:
+  - &jazz "Blue Hour Sutras\nMina Vale · Jazz · 1968"
+  - &vinyl "Copper Static\nTaro Finch · Electronic · 1984\nBlue Hour Sutras\nMina Vale · Jazz · 1968"
+  - *vinyl
+  - "Blue Hour Sutras\nMina Vale · Jazz · 1968\nCopper Static\nTaro Finch · Electronic · 1984"
+  - *jazz
+organize-task-status-undo:
+  - "Restock honey jars\nStatus Open\nMarket"
+  - &tasks "Restock honey jars\nStatus Open\nMarket\nRepair folding table\nStatus Open\nWorkshop"
+  - "Restock honey jars\nStatus Done\nMarket\nRepair folding table\nStatus Open\nWorkshop\nUndo"
+  - *tasks
+  - "Repair folding table\nStatus Open\nWorkshop"
+organize-bookshelf-unread-toggle:
+  - "The Salt Orchard\nUnread\nNell Arden"
+  - &shelf "The Salt Orchard\nUnread\nNell Arden\nSignals in Amber\nUnread\nPiotr Vale"
+  - *shelf
+  - "The Salt Orchard\nRead\nNell Arden\nSignals in Amber\nUnread\nPiotr Vale"
+  - "Signals in Amber\nUnread\nPiotr Vale"
+organize-board-games-sort:
+  - "Orchard Rivals\n2 players · Strategy"
+  - &games "Lighthouse Relay\n5 players · Party\nOrchard Rivals\n2 players · Strategy"
+  - *games
+  - "Orchard Rivals\n2 players · Strategy\nLighthouse Relay\n5 players · Party"
+  - "Lighthouse Relay\n5 players · Party"
+organize-supplies-quantity-undo:
+  - "AA rechargeable batteries\nQuantity 4\nUtility closet · Power"
+  - &supplies "AA rechargeable batteries\nQuantity 4\nUtility closet · Power\nGarden twine spools\nQuantity 2\nPotting bench · Garden"
+  - "AA rechargeable batteries\nQuantity 3\nUtility closet · Power\nGarden twine spools\nQuantity 2\nPotting bench · Garden"
+  - *supplies
+  - "Garden twine spools\nQuantity 2\nPotting bench · Garden"
+organize-workshop-board-move:
+  - "Tune the band saw\nStatus Backlog\nMill Room"
+  - "Tune the band saw\nStatus Backlog\nMill Room\nPaint shelf brackets\nStatus Backlog\nFinishing"
+  - "Tune the band saw\nStatus Active\nMill Room\nPaint shelf brackets\nStatus Backlog\nFinishing"
+  - "Tune the band saw\nStatus Active\nMill Room\nPaint shelf brackets\nStatus Finished\nFinishing"
+  - "Tune the band saw\nStatus Active\nMill Room"
+organize-houseplants-sort-filter:
+  - &plant "Mossy calathea\nCalathea orbifolia\nReading nook"
+  - &plants "Mossy calathea\nCalathea orbifolia\nReading nook\nBraided jade\nCrassula ovata\nSun porch"
+  - *plants
+  - "Braided jade\nCrassula ovata\nSun porch\nMossy calathea\nCalathea orbifolia\nReading nook"
+  - *plant
+organize-tool-loans-return:
+  - "Tile nippers\nStatus Lent\nMarisol Quintero"
+  - &loans "Tile nippers\nStatus Lent\nMarisol Quintero\nDigital caliper\nStatus Lent\nDevon Ashby"
+  - *loans
+  - "Tile nippers\nStatus Returned\nMarisol Quintero\nDigital caliper\nStatus Lent\nDevon Ashby"
+  - "Tile nippers\nStatus Returned\nMarisol Quintero"
+organize-recipe-delete-undo:
+  - "Charred leek flatbread\nLunch · 25 min"
+  - &recipes "Cardamom rice pudding\nDessert · 40 min\nCharred leek flatbread\nLunch · 25 min"
+  - "Cardamom rice pudding\nDessert · 40 min\nUndo"
+  - *recipes
+  - "Charred leek flatbread\nLunch · 25 min\nCardamom rice pudding\nDessert · 40 min"
+organize-camping-bins-move-search:
+  - "Enamel coffee pot\nBin Kitchen crate\n1"
+  - &bins "Enamel coffee pot\nBin Kitchen crate\n1\nStorm lantern\nBin Power box\n3"
+  - *bins
+  - "Enamel coffee pot\nBin Power box\n1\nStorm lantern\nBin Power box\n3"
+  - "Storm lantern\nBin Power box\n3"
+
+plan-itinerary-lisbon:
+  - "Lisbon Spring\nLisbon · 3 nights"
+  - "Lisbon Spring\nWalking Tour 09:30 – 12:00\n$64 · 2.5 hours"
+  - &lisbon "Lisbon Spring\nWalking Tour 09:30 – 12:00\nMuseum Visit 14:00 – 15:30\n$100 · 4 hours"
+  - *lisbon
+plan-hall-booking-wizard:
+  - "Event name is required"
+  - "Choose a room\nOak Room\nCedar Hall\nProjector\nCatering"
+  - "Harvest Supper\nCedar Hall · 24 guests\n$593.00\nBK-2020"
+  - "Harvest Supper\nCedar Hall · 10 guests\n$425.00\nBK-2020"
+plan-timezone-meeting:
+  - &newyork "New York 09:15\nLondon 14:15\nBerlin 15:15\nTokyo 23:15 Outside hours\nSydney 01:15 Jan 16 Outside hours"
+  - "New York 19:15 Jan 14 Outside hours\nLondon 00:15 Outside hours\nBerlin 01:15 Outside hours\nTokyo 09:15\nSydney 11:15"
+  - *newyork
+plan-class-timetable:
+  - "Algebra II 09:00 – 10:15\n1h 15m"
+  - "Algebra II 09:00 – 10:15\nChemistry Lab 10:15 – 12:15\n3h 15m\n0 conflicts"
+  - "Algebra II 09:00 – 10:15\nChemistry Lab 10:15 – 12:15\nRobotics Club 11:00 – 12:00\n4h 15m\n1 conflict"
+  - &week "Monday\nAlgebra II 09:00 – 10:15\nChemistry Lab 10:15 – 12:15\nTuesday\nRobotics Club 11:00 – 12:00\n4h 15m\n0 conflicts"
+  - *week
+plan-datetime-interval:
+  - "2 days 2 hours 30 minutes"
+  - "2031-03-30T04:25"
+  - "0 days 1 hour 15 minutes"
+plan-packing-list:
+  - "Clothing\nMerino socks · 240 g"
+  - "Clothing\nMerino socks · 240 g\nElectronics\nPower bank · 420 g\nTotal 660 g"
+  - &packed "Merino socks · 240 g\nPower bank · 420 g\nTotal 660 g\nPacked 240 g · 1 of 2 items"
+  - *packed
+  - "Power bank · 420 g\nPacked 0 g · 0 of 1 items packed"
+plan-shift-rota:
+  - &maya "Maya 07:00 – 14:30\n7.5 h\n0 conflicts"
+  - "Maya 07:00 – 14:30\nMaya 12:00 – 13:00\n8.5 h\n1 conflict"
+  - *maya
+  - &rota "Maya 07:00 – 14:30, 14:30 – 18:30\n11.5 h\nJon 09:00 – 17:00\n19.5 h\n0 conflicts"
+  - *rota
+plan-calendar-events:
+  - "1 event\nBudget Review 10:00 – 11:30"
+  - "2 events\nBudget Review 10:00 – 11:30\nDesign Sync 11:00 – 12:00\nConflict between Budget Review and Design Sync"
+  - "2 events\nBudget Review 10:00 – 11:30\nDesign Sync 13:00 – 14:00"
+  - &flight "1 event\nEarly Flight 06:30 – 08:00"
+  - *flight
+plan-roadtrip-leg:
+  - "Driving time 4h 45m"
+  - "Driving time 4h 45m\nFuel 9.50 gal · $39.90"
+  - "Driving time 4h 45m\nFuel 9.50 gal · $39.90\nTotal 5h 20m"
+plan-seating-plan:
+  - "Maple 0 / 6\nBirch 0 / 5"
+  - "Maple 4 / 6\nNora Patel\nBirch 2 / 5\nEli Chen"
+  - "Maple 7 / 6 · Over capacity\nNora Patel\nSam Ortiz\nBirch 2 / 5\nEli Chen"
+  - &tables "Maple 4 / 6\nNora Patel\nBirch 5 / 5\nEli Chen\nSam Ortiz"
+  - *tables
+plan-event-milestones:
+  - "Product Launch · 2031-09-20"
+  - "Venue booked · Open · 111 days before"
+  - "Venue booked · Open · 111 days before\nDemo ready · Open · 10 days before\nFinal invites · Open · 5 days after"
+  - &tasksdone "Venue booked · Done · 111 days before\nDemo ready · Open · 10 days before\nFinal invites · Open · 5 days after\n1 of 3 done"
+  - *tasksdone
+plan-trip-registration-wizard:
+  - "Please enter a valid email address"
+  - "Day Trip\nOvernight"
+  - "jordan.blake@example.org\nSubtotal $320\nShuttle $50\nTotal $370\nTRV-1234"
+  - "jordan.blake@example.net\nSubtotal $320\nShuttle $50\nTotal $370\nTRV-1234"
+
+play-flashcard-maker:
+  - &question "1 of 1\nWhich planet is famous for its rings?"
+  - "1 of 1\nSaturn"
+  - *question
+  - "1 of 1\nWhich planet is famous for its rings?\nKnown 1"
+  - "2 of 2\nAntarctica\nKnown 1"
+play-math-drill:
+  - "Table: 7\n7 × 2\nIncorrect!\nAttempts: 2"
+  - &drill "Table: 7\n7 × 3\nCorrect: 2"
+  - *drill
+  - "Table: 9\n9 × 2\nCorrect: 1"
+play-tower-of-hanoi:
+  - &pegs "A: 4 3 2 1\nB:\nC:\nMoves: 0"
+  - "A: 4 3 2\nB:\nC: 1\nMoves: 1"
+  - "A: 4 3 2\nB:\nC: 1\nMoves: 1\nPeg B is empty"
+  - *pegs
+play-team-scoreboard:
+  - &home "Copper Kites\nScore: 4\nBasalt Owls\nScore: 0"
+  - &both "Copper Kites\nScore: 4\nBasalt Owls\nScore: 2"
+  - *both
+  - *home
+  - "Copper Kites\nScore: 0\nBasalt Owls\nScore: 0"
+play-metronome-practice:
+  - &tempo "132 BPM\nTime: 3/4\nStopped"
+  - *tempo
+  - "132 BPM\nTime: 3/4\nPlaying"
+  - *tempo
+  - "120 BPM\nTime: 2/4\nStopped"
+play-chord-explorer:
+  - "E minor: E G B"
+  - "A diminished: A C E♭"
+  - "F major: F A C"
+play-word-scramble:
+  - "Incorrect!\nAttempts: 1"
+  - "Correct!\nAttempts: 2"
+  - "Correct!\nAttempts: 1"
+play-hangman-puzzle:
+  - "Q _ _ _ _ _\nLives: 6"
+  - "Q _ _ _ _ _\nWrong guesses: Z\nLives: 5"
+  - "Q U O K K A\nYou win!"
+play-plant-care:
+  - "Day 1\nToo dry"
+  - &wet "Day 2\nToo wet"
+  - *wet
+  - "Day 3\nThriving"
+  - "Day 4\nToo cold"
+play-water-tank:
+  - "Level: 15 L (75%)"
+  - "Level: 5 L (25%)"
+  - "Level: 0 L (0%)\nEmpty\nCannot drain"
+  - "Level: 20 L (100%)\nFull\nCannot add"
+  - "Level: 0 L (0%)\nEmpty"
+play-spelling-trainer:
+  - "Correct!\nWord 2 of 3"
+  - "Incorrect!\nquokka\nWord 3 of 3"
+  - "Correct: 2 of 3\nPractice again"
+play-lights-out:
+  - "Row 1 Column 1\nOff\nMoves: 1"
+  - "Row 1 Column 1 Off\nMoves: 5\nSolved"
+  - "Row 1 Column 1 On\nMoves: 0"

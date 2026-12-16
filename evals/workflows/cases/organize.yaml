@@ -1,0 +1,426 @@
+- id: organize-project-delete-undo
+  prompt: Build a project tracker where each task has a title, a project, a priority (High, Medium or Low) and a status (Backlog, Active or Done). Let me add tasks, show each task with its project, priority and status, delete a task, and restore the most recently deleted task with an Undo button. Save tasks between visits.
+  requirements:
+    - Each task displays its title, project, priority and status.
+    - Deleting a task removes it from the list.
+    - Undo restores the most recently deleted task.
+    - Tasks survive a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add a task titled "Recoat the cedar gate" to the "Harbor Shed" project with High priority and Backlog status.
+      see:
+        - '(?s)(?:Recoat the cedar gate.{0,220}Harbor Shed|Harbor Shed.{0,220}Recoat the cedar gate)'
+        - '(?s)Recoat the cedar gate.{0,220}High|High.{0,220}Recoat the cedar gate'
+      max_actions: 12
+    - goal: Add a second task titled "Label the seed envelopes" to the "Harbor Shed" project with Low priority and Backlog status.
+      see:
+        - '(?s)(?:Label the seed envelopes.{0,220}Harbor Shed|Harbor Shed.{0,220}Label the seed envelopes)'
+        - '(?s)Label the seed envelopes.{0,220}Low|Low.{0,220}Label the seed envelopes'
+      max_actions: 12
+    - reload: true
+      see:
+        - 'Recoat the cedar gate'
+        - 'Label the seed envelopes'
+    - goal: Delete the task "Recoat the cedar gate".
+      see:
+        - 'Label the seed envelopes'
+      absent:
+        - 'Recoat the cedar gate'
+      max_actions: 6
+    - goal: Use Undo to restore the task that was just deleted.
+      see:
+        - 'Recoat the cedar gate'
+      max_actions: 4
+
+- id: organize-pantry-low-stock
+  prompt: Build a pantry inventory that records each item's name, storage location and quantity. Let me add and edit items, filter to low-stock items with three or fewer remaining, and search by name. Show the name, location and quantity for every item, and save the inventory between visits.
+  requirements:
+    - Items show their name, storage location and quantity.
+    - The low-stock filter shows only items at or below three remaining.
+    - Editing an item updates its displayed quantity.
+    - The inventory survives a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add "Smoked paprika" in the "Spice rack" with quantity 2.
+      see:
+        - '(?s)(?:Smoked paprika.{0,160}Spice rack|Spice rack.{0,160}Smoked paprika)'
+        - '(?s)(?:Smoked paprika.{0,160}\b2\b|\b2\b.{0,160}Smoked paprika)'
+      max_actions: 12
+    - goal: Add "Black turtle beans" on the "Basement shelf" with quantity 7.
+      see:
+        - '(?s)(?:Black turtle beans.{0,160}Basement shelf|Basement shelf.{0,160}Black turtle beans)'
+      max_actions: 12
+    - reload: true
+      see:
+        - 'Smoked paprika'
+        - 'Black turtle beans'
+    - goal: Turn on the low-stock filter so only items with three or fewer remain visible.
+      see:
+        - 'Smoked paprika'
+      absent:
+        - 'Black turtle beans'
+      max_actions: 6
+    - goal: While the low-stock filter is active, edit "Smoked paprika" to have quantity 1.
+      see:
+        - '(?s)(?:Smoked paprika.{0,160}\b1\b|\b1\b.{0,160}Smoked paprika)'
+      absent:
+        - '(?s)Smoked paprika.{0,120}\b2\b'
+        - 'Black turtle beans'
+      max_actions: 12
+
+- id: organize-vinyl-sort-filter
+  prompt: Build a vinyl record collection where each record has a title, artist, genre and year. Let me add records, show the title, artist, genre and year for each one, sort records oldest first by year, and filter by genre. Show the most recent year first by default. Save the collection between visits.
+  requirements:
+    - Each record displays its title, artist, genre and year.
+    - Sorting oldest first visibly changes the order so earlier years come before later years.
+    - The genre filter shows only matching records.
+    - Records survive a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add the record "Blue Hour Sutras" by "Mina Vale", genre Jazz, released in 1968.
+      see:
+        - '(?s)(?:Blue Hour Sutras.{0,180}Mina Vale|Mina Vale.{0,180}Blue Hour Sutras)'
+        - '1968'
+      max_actions: 12
+    - goal: Add the record "Copper Static" by "Taro Finch", genre Electronic, released in 1984.
+      see:
+        - '(?s)(?:Copper Static.{0,180}Taro Finch|Taro Finch.{0,180}Copper Static)'
+      max_actions: 12
+    - reload: true
+      see:
+        - 'Blue Hour Sutras'
+        - 'Copper Static'
+    - goal: Sort the collection by year, oldest first.
+      see:
+        - '(?s)Blue Hour Sutras.*Copper Static'
+      max_actions: 6
+    - goal: Filter the collection to the Jazz genre.
+      see:
+        - 'Blue Hour Sutras'
+      absent:
+        - 'Copper Static'
+      max_actions: 6
+
+- id: organize-task-status-undo
+  prompt: Build a task list where each task has a title, a tag and an Open or Done status. Let me add tasks, filter by tag, move a task between Open and Done, and save tasks between visits. Immediately below each title show a line reading Status followed by Open or Done.
+  followups:
+    - Also add an Undo button that reverses the most recent status change.
+  requirements:
+    - Each task shows its title, tag and a visible Open or Done status.
+    - Filtering by a tag shows only tasks with that tag.
+    - Changing a task's status updates its visible status.
+    - Undo restores the previous status of the last changed task.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add a task titled "Restock honey jars" with the tag Market and status Open.
+      see:
+        - '(?s)(?:Restock honey jars.{0,180}Market|Market.{0,180}Restock honey jars)'
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Open\b'
+      max_actions: 12
+    - goal: Add a task titled "Repair folding table" with the tag Workshop and status Open.
+      see:
+        - '(?s)(?:Repair folding table.{0,180}Workshop|Workshop.{0,180}Repair folding table)'
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Open\b'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
+      max_actions: 12
+    - goal: Mark the task "Restock honey jars" as Done.
+      see:
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Done\b'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
+      max_actions: 6
+    - goal: Use Undo to reverse the last status change.
+      see:
+        - '(?i)Restock honey jars\s+Status\s*:?\s*Open\b'
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
+      max_actions: 4
+    - goal: Filter the tasks to the Workshop tag.
+      see:
+        - '(?i)Repair folding table\s+Status\s*:?\s*Open\b'
+      absent:
+        - 'Restock honey jars'
+      max_actions: 6
+
+- id: organize-bookshelf-unread-toggle
+  prompt: Build a personal bookshelf where each book has a title, author, genre and a plain status badge reading Read or Unread immediately after its title. Let me add books, search by title or author, filter by genre or read status, and show each book's details. Save the bookshelf between visits.
+  followups:
+    - Add a separate Toggle status button on each book that switches it between Read and Unread without changing the status badge wording.
+  requirements:
+    - Each book displays its title, author, genre and a Read or Unread status badge.
+    - Search narrows the list to matching titles or authors.
+    - The read-status filter shows only matching books.
+    - Toggling a book changes its status badge and removes it from the Unread view.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add "The Salt Orchard" by Nell Arden in the Fiction genre with status Unread.
+      see:
+        - '(?s)(?:The Salt Orchard.{0,180}Nell Arden|Nell Arden.{0,180}The Salt Orchard)'
+        - '(?i)The Salt Orchard\s+Unread\b'
+      max_actions: 12
+    - goal: Add "Signals in Amber" by Piotr Vale in the Science genre with status Unread.
+      see:
+        - '(?s)(?:Signals in Amber.{0,180}Piotr Vale|Piotr Vale.{0,180}Signals in Amber)'
+        - '(?i)The Salt Orchard\s+Unread\b'
+        - '(?i)Signals in Amber\s+Unread\b'
+      max_actions: 12
+    - reload: true
+      see:
+        - '(?i)The Salt Orchard\s+Unread\b'
+        - '(?i)Signals in Amber\s+Unread\b'
+    - goal: Use the Toggle status button on "The Salt Orchard" to change it from Unread to Read.
+      see:
+        - '(?i)The Salt Orchard\s+Read\b'
+        - '(?i)Signals in Amber\s+Unread\b'
+      max_actions: 6
+    - goal: Filter the bookshelf to show only Unread books.
+      see:
+        - '(?i)Signals in Amber\s+Unread\b'
+      absent:
+        - 'The Salt Orchard'
+      max_actions: 6
+
+- id: organize-board-games-sort
+  prompt: Build a board game shelf where each game has a title, minimum player count and category. Let me add games, show each game's title, player count and category, sort games from lowest to highest player count, and filter by category. Initially show games with the highest minimum player count first. Save the shelf between visits.
+  requirements:
+    - Each game shows its title, minimum player count and category.
+    - Sorting from low to high orders games by their player count.
+    - Category filtering shows only games in the chosen category.
+    - Games survive a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add the game "Orchard Rivals" with 2 minimum players in the Strategy category.
+      see:
+        - '(?s)(?:Orchard Rivals.{0,180}Strategy|Strategy.{0,180}Orchard Rivals)'
+        - '(?s)(?:Orchard Rivals.{0,180}\b2\b|\b2\b.{0,180}Orchard Rivals)'
+      max_actions: 12
+    - goal: Add the game "Lighthouse Relay" with 5 minimum players in the Party category.
+      see:
+        - '(?s)(?:Lighthouse Relay.{0,180}Party|Party.{0,180}Lighthouse Relay)'
+      max_actions: 12
+    - reload: true
+      see:
+        - 'Orchard Rivals'
+        - 'Lighthouse Relay'
+    - goal: Sort the games from lowest to highest minimum player count.
+      see:
+        - '(?s)Orchard Rivals.*Lighthouse Relay'
+      max_actions: 6
+    - goal: Filter the shelf to the Party category.
+      see:
+        - 'Lighthouse Relay'
+      absent:
+        - 'Orchard Rivals'
+      max_actions: 6
+
+- id: organize-supplies-quantity-undo
+  prompt: Build a household supply inventory where each item has a name, room, category and quantity. Immediately after the name show the word Quantity followed by the count. Let me add items, increase or decrease quantity, filter to items with quantity below three, and search by name. Save the inventory between visits.
+  followups:
+    - Add an Undo button that restores the previous quantity after an increase or decrease.
+  requirements:
+    - Items show their name, room, category and quantity.
+    - Decreasing quantity updates the displayed count.
+    - Undo restores the previous quantity after a change.
+    - The low-stock filter shows only items with quantity below three.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add "AA rechargeable batteries" in the Utility closet, category Power, with quantity 4.
+      see:
+        - '(?s)(?:AA rechargeable batteries.{0,200}Utility closet|Utility closet.{0,200}AA rechargeable batteries)'
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*4\b'
+      max_actions: 12
+    - goal: Add "Garden twine spools" at the Potting bench, category Garden, with quantity 2.
+      see:
+        - '(?s)(?:Garden twine spools.{0,200}Potting bench|Potting bench.{0,200}Garden twine spools)'
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*4\b'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
+      max_actions: 12
+    - goal: Decrease the quantity of "AA rechargeable batteries" by one.
+      see:
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*3\b'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
+      max_actions: 6
+    - goal: Use Undo to restore the previous quantity of "AA rechargeable batteries".
+      see:
+        - '(?i)AA rechargeable batteries\s+Quantity\s*:?\s*4\b'
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
+      max_actions: 4
+    - goal: Filter the inventory to show items with quantity below three.
+      see:
+        - '(?i)Garden twine spools\s+Quantity\s*:?\s*2\b'
+      absent:
+        - 'AA rechargeable batteries'
+      max_actions: 6
+
+- id: organize-workshop-board-move
+  prompt: Build a simple project board for a small workshop. Each task has a title, project, priority (High, Medium or Low) and a status (Backlog, Active or Finished). Let me add tasks, move a task between statuses with buttons while showing a badge immediately after the title that reads Status followed by its value, and filter tasks by status. No need to save data after closing.
+  requirements:
+    - Tasks show their title, project, priority and status badge.
+    - Moving a task changes its displayed status.
+    - Filtering by status shows only tasks with that status.
+  expect: {bar: any}
+  workflow:
+    - goal: Add "Tune the band saw" to the Mill Room project with High priority and Backlog status.
+      see:
+        - '(?s)(?:Tune the band saw.{0,220}Mill Room|Mill Room.{0,220}Tune the band saw)'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Backlog\b'
+      max_actions: 12
+    - goal: Add "Paint shelf brackets" to the Finishing project with Low priority and Backlog status.
+      see:
+        - '(?s)(?:Paint shelf brackets.{0,220}Finishing|Finishing.{0,220}Paint shelf brackets)'
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Backlog\b'
+        - '(?i)Paint shelf brackets\s+Status\s*:?\s*Backlog\b'
+      max_actions: 12
+    - goal: Move the task "Tune the band saw" from Backlog to Active.
+      see:
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Active\b'
+        - '(?i)Paint shelf brackets\s+Status\s*:?\s*Backlog\b'
+      max_actions: 8
+    - goal: Move the task "Paint shelf brackets" from Backlog to Finished.
+      see:
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Active\b'
+        - '(?i)Paint shelf brackets\s+Status\s*:?\s*Finished\b'
+      max_actions: 8
+    - goal: Filter the board to the Active status.
+      see:
+        - '(?i)Tune the band saw\s+Status\s*:?\s*Active\b'
+      absent:
+        - 'Paint shelf brackets'
+      max_actions: 6
+
+- id: organize-houseplants-sort-filter
+  prompt: Build a houseplant collection tracker where each plant has a name, species, room and light need (Low, Medium or Bright). Let me add plants, search by name, filter by room, and sort alphabetically by name. Show each plant's name, species, room and light need. Start in the order I added them and save the collection between visits.
+  requirements:
+    - Each plant shows its name, species, room and light need.
+    - Alphabetical sorting orders plants by name.
+    - Room filtering shows only plants in the chosen room.
+    - Plants survive a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add "Mossy calathea", species Calathea orbifolia, in the Reading nook with Medium light.
+      see:
+        - '(?s)(?:Mossy calathea.{0,200}Reading nook|Reading nook.{0,200}Mossy calathea)'
+        - 'Calathea orbifolia'
+      max_actions: 12
+    - goal: Add "Braided jade", species Crassula ovata, in the Sun porch with Bright light.
+      see:
+        - '(?s)(?:Braided jade.{0,200}Sun porch|Sun porch.{0,200}Braided jade)'
+      max_actions: 12
+    - reload: true
+      see:
+        - 'Mossy calathea'
+        - 'Braided jade'
+    - goal: Sort the plant list alphabetically by name from A to Z.
+      see:
+        - '(?s)Braided jade.*Mossy calathea'
+      max_actions: 6
+    - goal: Filter the collection to the Reading nook room.
+      see:
+        - 'Mossy calathea'
+      absent:
+        - 'Braided jade'
+      max_actions: 6
+
+- id: organize-tool-loans-return
+  prompt: Build a tool lending log for a community workshop. Each loan has a tool name, borrower and a status of Lent or Returned. Let me add loans, mark a loan Returned with a button, search by borrower and filter by status. Display a line reading Status followed by Lent or Returned immediately after each tool name. Show the borrower and save the log between visits.
+  requirements:
+    - Loans show their tool name, borrower and status.
+    - Marking a loan Returned updates its visible status.
+    - Status filtering shows only loans with the chosen status.
+    - Loans survive a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add a loan for "Tile nippers" borrowed by Marisol Quintero with status Lent.
+      see:
+        - '(?s)(?:Tile nippers.{0,200}Marisol Quintero|Marisol Quintero.{0,200}Tile nippers)'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Lent\b'
+      max_actions: 12
+    - goal: Add a loan for "Digital caliper" borrowed by Devon Ashby with status Lent.
+      see:
+        - '(?s)(?:Digital caliper.{0,200}Devon Ashby|Devon Ashby.{0,200}Digital caliper)'
+        - '(?i)Tile nippers\s+Status\s*:?\s*Lent\b'
+        - '(?i)Digital caliper\s+Status\s*:?\s*Lent\b'
+      max_actions: 12
+    - reload: true
+      see:
+        - '(?i)Tile nippers\s+Status\s*:?\s*Lent\b'
+        - '(?i)Digital caliper\s+Status\s*:?\s*Lent\b'
+    - goal: Mark the loan for "Tile nippers" as Returned.
+      see:
+        - '(?i)Tile nippers\s+Status\s*:?\s*Returned\b'
+        - '(?i)Digital caliper\s+Status\s*:?\s*Lent\b'
+      max_actions: 8
+    - goal: Filter the log to show only Returned loans.
+      see:
+        - '(?i)Tile nippers\s+Status\s*:?\s*Returned\b'
+      absent:
+        - 'Digital caliper'
+      max_actions: 6
+
+- id: organize-recipe-delete-undo
+  prompt: Build a recipe box where each recipe has a title, course (Breakfast, Lunch, Dinner or Dessert) and prep minutes. Let me add recipes, sort by prep time shortest first, filter by course, and delete a recipe with an Undo button that restores it. Initially show the longest prep times first. Show each recipe's title, course and prep minutes. No need to save data after closing.
+  requirements:
+    - Recipes show their title, course and prep minutes.
+    - Deleting a recipe removes it, and Undo restores it.
+    - Sorting shortest first orders recipes by prep time.
+    - Course filtering shows only recipes for the chosen course.
+  expect: {bar: any}
+  workflow:
+    - goal: Add "Charred leek flatbread" as a Lunch recipe taking 25 minutes.
+      see:
+        - '(?s)(?:Charred leek flatbread.{0,180}Lunch|Lunch.{0,180}Charred leek flatbread)'
+        - '(?s)(?:Charred leek flatbread.{0,180}\b25\b|\b25\b.{0,180}Charred leek flatbread)'
+      max_actions: 12
+    - goal: Add "Cardamom rice pudding" as a Dessert recipe taking 40 minutes.
+      see:
+        - '(?s)(?:Cardamom rice pudding.{0,180}Dessert|Dessert.{0,180}Cardamom rice pudding)'
+      max_actions: 12
+    - goal: Delete the recipe "Charred leek flatbread".
+      see:
+        - 'Cardamom rice pudding'
+      absent:
+        - 'Charred leek flatbread'
+      max_actions: 6
+    - goal: Use Undo to restore the recipe that was just deleted.
+      see:
+        - 'Charred leek flatbread'
+      max_actions: 4
+    - goal: Sort the recipes by prep time, shortest first.
+      see:
+        - '(?s)Charred leek flatbread.*Cardamom rice pudding'
+      max_actions: 6
+
+- id: organize-camping-bins-move-search
+  prompt: Build a camping gear inventory organized into bins. Each item has a name, bin label and quantity. Let me add items, move an item to a different bin, and show a separate bin label (Bin followed by the name) under each item name, along with the quantity. Save the inventory between visits.
+  followups:
+    - Also add a search box that filters items by name.
+  requirements:
+    - Items show their name, bin label and quantity.
+    - Moving an item changes the bin shown for that item.
+    - Search narrows the list to matching item names.
+    - Items survive a page reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add "Enamel coffee pot" to the Kitchen crate with quantity 1.
+      see:
+        - '(?s)(?:Enamel coffee pot.{0,200}Kitchen crate|Kitchen crate.{0,200}Enamel coffee pot)'
+        - '(?s)(?:Enamel coffee pot.{0,180}\b1\b|\b1\b.{0,180}Enamel coffee pot)'
+      max_actions: 12
+    - goal: Add "Storm lantern" to the Power box with quantity 3.
+      see:
+        - '(?s)(?:Storm lantern.{0,200}Power box|Power box.{0,200}Storm lantern)'
+      max_actions: 12
+    - reload: true
+      see:
+        - 'Enamel coffee pot'
+        - 'Storm lantern'
+    - goal: Move "Enamel coffee pot" from the Kitchen crate to the Power box.
+      see:
+        - '(?is)Enamel coffee pot.{0,40}?\bbin\s*:?\s*Power box\b'
+      absent:
+        - '(?is)Enamel coffee pot.{0,40}?\bbin\s*:?\s*Kitchen crate\b'
+      max_actions: 10
+    - goal: Search the inventory for "Storm" so only matching items remain visible.
+      see:
+        - 'Storm lantern'
+      absent:
+        - 'Enamel coffee pot'
+      max_actions: 6

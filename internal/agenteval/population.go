@@ -33,14 +33,15 @@ func guidancePool(text string) ([]string, error) {
 }
 
 type candidate struct {
-	ID        string         `json:"id"`
-	Clauses   []string       `json:"clauses,omitempty"`
-	Parents   []string       `json:"parents,omitempty"`
-	Origin    string         `json:"origin"`
-	Fitness   float64        `json:"fitness"`
-	Completed int            `json:"completed"`
-	Checks    float64        `json:"checks"`
-	Failures  map[string]int `json:"failed_checks,omitempty"`
+	ID              string         `json:"id"`
+	Clauses         []string       `json:"clauses,omitempty"`
+	Parents         []string       `json:"parents,omitempty"`
+	Origin          string         `json:"origin"`
+	Fitness         float64        `json:"fitness"`
+	Completed       int            `json:"completed"`
+	Checks          float64        `json:"checks"`
+	FailedWorkflows int            `json:"failed_workflows,omitempty"`
+	Failures        map[string]int `json:"failed_checks,omitempty"`
 }
 
 func (c candidate) suffix() string { return strings.Join(c.Clauses, "\n\n") }
@@ -68,7 +69,7 @@ func breed(seed uint64, generation, size int, bank []string, ranked []candidate,
 	seen := map[string]bool{"": true}
 	var parents []candidate
 	for _, c := range ranked {
-		if c.ID != "control" && c.Completed > 0 {
+		if c.ID != "control" && c.Completed > 0 && c.FailedWorkflows == 0 {
 			parents = append(parents, c)
 		}
 		if len(parents) == 2 {
@@ -139,13 +140,13 @@ func rank(population []candidate, results *Results, cases []Case, repetitions in
 		variant, id string
 		rep         int
 	}
-	pending := map[trial]bool{}
+	pending := map[trial]int{}
 	for i := range population {
 		c := &population[i]
 		byID[c.ID] = c
 		for _, task := range cases {
 			for rep := 1; rep <= repetitions; rep++ {
-				pending[trial{c.ID, task.ID, rep}] = true
+				pending[trial{c.ID, task.ID, rep}] = len(task.Workflow)
 			}
 		}
 		c.Failures = map[string]int{}
@@ -153,12 +154,30 @@ func rank(population []candidate, results *Results, cases []Case, repetitions in
 	for _, r := range results.Runs {
 		c := byID[r.Variant]
 		key := trial{r.Variant, r.Case, r.Repetition}
-		if !pending[key] {
+		steps, ok := pending[key]
+		if !ok {
 			return fmt.Errorf("duplicate or unexpected trial %v", key)
 		}
 		delete(pending, key)
+		if r.Browser != nil && len(r.Browser.CaptureErrors) > 0 {
+			return fmt.Errorf("%s/%s: incomplete browser evidence", c.ID, r.Case)
+		}
 		if r.Error != "" || r.SourceSize == 0 {
+			if steps > 0 {
+				c.FailedWorkflows++
+			}
 			continue
+		}
+		eligible := true
+		if steps > 0 {
+			j := r.Journey
+			if j == nil || j.Error != "" || j.Total != steps || r.Browser == nil {
+				return fmt.Errorf("%s/%s: missing or invalid workflow evidence", c.ID, r.Case)
+			}
+			eligible = j.Passed && j.Completed == steps && j.Failure == "" && len(j.Errors) == 0 && len(r.Browser.Errors) == 0
+			if !eligible {
+				c.FailedWorkflows++
+			}
 		}
 		checks := r.CheckRate()
 		if checks < 0 || r.Consistency == nil || (browser && r.Browser == nil) {
@@ -184,7 +203,10 @@ func rank(population []candidate, results *Results, cases []Case, repetitions in
 		}
 		c.Completed++
 		c.Checks += checks / float64(count)
-		c.Fitness += (sum / weight) / float64(count)
+		// A broken workflow earns zero, even with a perfect design score.
+		if eligible {
+			c.Fitness += (sum / weight) / float64(count)
+		}
 	}
 	if len(pending) > 0 {
 		return fmt.Errorf("incomplete evaluation: missing %d runs", len(pending))
@@ -195,6 +217,12 @@ func rank(population []candidate, results *Results, cases []Case, repetitions in
 		}
 	}
 	slices.SortStableFunc(population, func(a, b candidate) int {
+		if (a.FailedWorkflows == 0) != (b.FailedWorkflows == 0) {
+			if a.FailedWorkflows == 0 {
+				return -1
+			}
+			return 1
+		}
 		if a.Fitness > b.Fitness {
 			return -1
 		}
