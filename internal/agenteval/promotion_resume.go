@@ -91,7 +91,7 @@ func (e evaluators) resumeTrial(ctx context.Context, c Case, outDir string, r *R
 	if haveRun && !sameTrial(&saved, r) {
 		return false, fmt.Errorf("wrong checkpoint for %s", r.Dir)
 	}
-	if haveRun && saved.Error != "" {
+	if haveRun && saved.Error != "" && saved.Error != builderInterrupted {
 		if !saved.Retryable || !unstartedBuild(&saved) {
 			*r = saved
 			return true, nil
@@ -102,8 +102,37 @@ func (e evaluators) resumeTrial(ctx context.Context, c Case, outDir string, r *R
 	}
 	var checkpoint buildCheckpoint
 	err = readJSON(filepath.Join(dir, "build.json"), &checkpoint)
+	if haveRun && saved.Error == builderInterrupted {
+		if errors.Is(err, os.ErrNotExist) {
+			*r = saved
+			return true, nil
+		}
+		// The builder may have committed its complete build just before
+		// interruption. It must carry the same evidence as the last event.
+		build := &checkpoint.Run
+		if err == nil && (saved.ArtifactID != build.ArtifactID || saved.Reply != build.Reply || !reflect.DeepEqual(saved.Process, build.Process)) {
+			return false, fmt.Errorf("changed builder evidence for %s", r.Dir)
+		}
+		haveRun = false
+		saved = Run{}
+	}
 	if errors.Is(err, os.ErrNotExist) && !haveRun {
-		return false, nil
+		// A kill during the first atomic write can leave only a temporary
+		// file. Preserve any observed action and reject truncated evidence.
+		path := filepath.Join(dir, "run.json")
+		if err := readJSON(path+".tmp", &saved); errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if !sameTrial(&saved, r) || saved.Error == "" {
+			return false, fmt.Errorf("incomplete builder checkpoint for %s", r.Dir)
+		}
+		if saved.Retryable && unstartedBuild(&saved) {
+			return false, nil
+		}
+		*r = saved
+		return true, os.Rename(path+".tmp", path)
 	}
 	if err != nil {
 		return false, err

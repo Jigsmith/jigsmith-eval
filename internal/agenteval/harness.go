@@ -52,6 +52,32 @@ type conversation struct {
 	Reply      string
 	Process    Process
 	Events     [][]byte
+	checkpoint *builderCheckpoint
+}
+
+const builderInterrupted = "builder interrupted after activity"
+
+// Persist the latest promotion evidence before waiting for another event,
+// asking a question, sending a follow-up, or reading the artifact back.
+// A provider outage before any work remains eligible for a retry.
+type builderCheckpoint struct {
+	path    string
+	pending Run
+}
+
+func (b *builderCheckpoint) observe(conv *conversation, tracker *eventTracker, event string) error {
+	if b == nil || event == "message_update" || event == "tool_execution_update" {
+		return nil
+	}
+	r := &b.pending
+	r.Process, r.Reply, r.ArtifactID = conv.Process, tracker.lastReply, conv.ArtifactID
+	settled := event == "agent_settled" && tracker.providerError == ""
+	if !settled && unstartedBuild(r) {
+		return nil
+	}
+	r.Duration = time.Since(r.StartedAt).Seconds()
+	r.Error = builderInterrupted
+	return atomicJSON(b.path, r)
 }
 
 // A failed request or provider error can be retried during promotion only
@@ -61,7 +87,7 @@ var errBuilderUnavailable = errors.New("builder unavailable")
 // converse runs one case: a session in create mode (or on the seeded
 // artifact), the prompt, each follow-up after the previous turn settles, then
 // the saved artifact read back through the API.
-func (h *harness) converse(ctx context.Context, c Case) (*conversation, error) {
+func (h *harness) converse(ctx context.Context, c Case, checkpoint *builderCheckpoint) (*conversation, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout.Duration)
 	defer cancel()
 
@@ -103,7 +129,7 @@ func (h *harness) converse(ctx context.Context, c Case) (*conversation, error) {
 	}
 	events := bufio.NewScanner(resp.Body)
 	events.Buffer(make([]byte, 64<<10), 64<<20)
-	conv := &conversation{ArtifactID: created.ArtifactID, Process: Process{ToolCalls: map[string]int{}}}
+	conv := &conversation{ArtifactID: created.ArtifactID, checkpoint: checkpoint}
 	tracker := newEventTracker(&conv.Process)
 	var convErr error
 	for i, message := range append([]string{c.Prompt}, c.Followups...) {
@@ -177,9 +203,13 @@ func (h *harness) awaitSettle(ctx context.Context, path string, events *bufio.Sc
 			conv.Events = append(conv.Events, bytes.Clone(data))
 		}
 		ev := tracker.observe(data)
-		switch ev.Type {
-		case "exhibit_artifact_saved":
+		if ev.Type == "exhibit_artifact_saved" {
 			conv.ArtifactID = ev.ArtifactID
+		}
+		if err := conv.checkpoint.observe(conv, tracker, ev.Type); err != nil {
+			return fmt.Errorf("checkpoint builder activity: %w", err)
+		}
+		switch ev.Type {
 		case "agent_settled":
 			if tracker.providerError != "" {
 				return fmt.Errorf("%w: provider error: %s", errBuilderUnavailable, tracker.providerError)

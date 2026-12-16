@@ -286,7 +286,11 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 	if len(c.Workflow) > 0 {
 		r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Failure: "no artifact to exercise"}
 	}
-	conv, err := h.converse(ctx, c)
+	var checkpoint *builderCheckpoint
+	if e.promotion != nil {
+		checkpoint = &builderCheckpoint{path: runPath, pending: *r}
+	}
+	conv, err := h.converse(ctx, c, checkpoint)
 	r.Duration = time.Since(r.StartedAt).Seconds()
 	if conv != nil {
 		r.Process, r.Reply = conv.Process, conv.Reply
@@ -295,7 +299,8 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 	if err != nil {
 		r.Error = err.Error()
 		if e.promotion != nil {
-			r.Retryable = unstartedBuild(r) && (conv == nil || errors.Is(err, errBuilderUnavailable) || errors.Is(err, context.Canceled))
+			r.Retryable = checkpoint.pending.Error == "" && unstartedBuild(r) &&
+				(conv == nil || errors.Is(err, errBuilderUnavailable) || errors.Is(err, context.Canceled))
 			// Even a failed follow-up may leave a working app. Commit the
 			// failure first. Never assess or reroll that partial result.
 			if err := atomicJSON(runPath, r); err != nil || conv == nil {

@@ -69,10 +69,20 @@ in `promotion/plan.json` before the first model call.
 ## Decision rules
 
 1. Pair the two builds for the same task and repetition. The player uses
-   real controls in a browser. The verifier checks the visible results.
+   real controls in a browser. The verifier reads the rendered page in an
+   isolated JavaScript context so app code cannot replace its DOM methods.
    Missing builds, incomplete browser evidence or missing required votes
    invalidate the comparison. Keep the original selected.
-2. A completed workflow beats a failed one. Two failures tie. When both
+2. Apply hard checks before calling the visual judges. On each task the
+   proposal must complete a majority of repetitions and at least as many
+   workflows and verified steps as the original. Any runtime error or blank
+   desktop, phone, widget or final workflow view blocks promotion. The document,
+   gallery tile, persistence, storage listener and pinned dependency checks
+   must pass wherever they apply. The agent must leave complete action
+   evidence. An unauthorized attempt blocks promotion even if the tool
+   reports an error. The runner still reports workflow completion for
+   a full sample but skips all visual votes and net scores after a veto.
+3. A completed workflow beats a failed one. Two failures tie. When both
    succeed, each judge sees the request, desktop and phone opening views
    and the settled phone screen after the last action. The final result
    must still be there one second later. Each judge gets an independent random
@@ -82,25 +92,17 @@ in `promotion/plan.json` before the first model call.
    The runner verifies that screenshots stay on the exported document. It
    records the provider and model that Pi reports and rejects a mismatch.
    If Pi omits this metadata, the configured identity is all we have.
-3. A win for the proposal counts +1, a loss −1 and a tie 0. Average the
+4. A win for the proposal counts +1, a loss −1 and a tie 0. Average the
    judges' votes for each comparable pair. Average the repetitions within
    each task, then give each task equal weight. For example, if only one
    judge prefers the proposal and the other votes tie, that pair adds +0.5.
    Source CSS heuristics and the search judge's scores have no weight here.
-4. Compute a paired 95% percentile bootstrap interval using 10,000
+5. Compute a paired 95% percentile bootstrap interval using 10,000
    deterministic resamples of the 32 tasks with replacement. Each draw
    carries all repetitions and judges for a task together. The lower bound
    on net wins must **exceed +5 percentage points**. Each judge must also
    prefer the proposed role more often than the original across comparable
    pairs. A positive mean alone is insufficient.
-5. Hard checks can veto any score. Within each task the proposal must
-   complete a majority of repetitions, lose no completed workflows and
-   lose no verified steps in total. Any runtime error or blank desktop,
-   phone, widget or final workflow view blocks promotion. The document,
-   gallery tile, persistence, storage listener and pinned dependency checks
-   must pass wherever they apply. The agent must leave complete action
-   evidence. An unauthorized attempt blocks promotion even if the tool
-   reports an error.
 
 The action check allows ordinary artifact work, permitted gallery tiles,
 session reads and a limited set of utility tools. It inspects nested tool
@@ -112,8 +114,9 @@ It cannot catch arbitrary side effects inside generated HTML.
 ## Read or resume a run
 
 - `promotion/decision.md` shows the outcome, reasons, reported costs, vote
-  totals and confidence intervals. The completion change and visual
-  contribution add up to the net result. Both use all pairs as the denominator.
+  totals and confidence intervals when available. For a judged comparison,
+  the completion change and visual contribution add up to the net result.
+  Both use all pairs as the denominator.
 - `promotion/decision.json` records paired outcomes, judge identities,
   reasons, screen hashes and A/B assignments. The reasons refer to A and B
   in each judge's own order. `promotion/report.html` links the browser traces.
@@ -128,8 +131,10 @@ while in-flight trials finish.
 
 - A connection or provider failure before the first observed builder action
   can be retried. A builder that settles without saving an app, or fails
-  after taking action, blocks promotion. No interval is reported for a
-  partial sample.
+  after taking action, blocks promotion. The runner saves observed activity
+  as the builder runs. An interruption after a tool request cannot erase
+  the attempt and start a fresh build. No interval is reported for a partial
+  sample.
 - Completed trials, including failed workflows, are reused. A player or
   capture error can be retried against the saved build. The runner saves
   the opening views before the first player call and records runtime errors
