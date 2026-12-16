@@ -22,13 +22,17 @@ type history struct {
 	Recommendation string       `json:"recommendation,omitempty"`
 }
 
+// Bump this when changing how workflow observations are collected or
+// interpreted in Go. The embedded probes are hashed separately.
+const workflowEvidenceVersion = 2
+
 // Hash resolved inputs rather than credentials or dates. Changing the target
 // generation or parallelism doesn't change the search.
 func openHistory(s *Suite, role string, pool []string, opt Options, search Evolution) (*history, error) {
 	h := sha256.New()
 	inputs := []any{"v1", opt.info, s, role, pool, mutationPrompt, search.Seed, search.Population, search.ModelMutation, search.Holdout, opt.PiBin, opt.Chromium, opt.Repetitions, opt.NoJudge}
 	if s.hasWorkflows() {
-		inputs = append(inputs, playerPrompt, controlsJS)
+		inputs = append(inputs, workflowEvidenceVersion, playerPrompt, pageProbe, controlsJS)
 	}
 	// Suite JSON includes seed paths but omits their resolved contents.
 	for _, c := range s.Cases {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -73,6 +74,112 @@ func TestBrowserExercisesApp(t *testing.T) {
 	for _, a := range w.Attempts {
 		require.FileExists(t, filepath.Join(dir, a.Shot))
 	}
+}
+
+func TestBrowserIsolatesControlsAcrossReload(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	// This is the app's own lookup table, shadowing the built-in constructor.
+	const html = `<!doctype html><body>
+	<input aria-label="Name">
+	<select aria-label="Colour"><option>Red</option><option>Blue</option></select>
+	<button>Save</button><p>Ready</p>
+	<script>
+	const Map = {Red: 'red', Blue: 'blue'}
+	const field = document.querySelector('input'), menu = document.querySelector('select')
+	const submit = document.querySelector('button'), out = document.querySelector('p')
+	let typed = false, colour
+	field.oninput = e => typed = e.isTrusted
+	menu.onchange = () => colour = Map[menu.value]
+	if (localStorage.name) {
+	  out.textContent = 'Restored ' + localStorage.name
+	  submit.textContent = 'Clear'
+	}
+	submit.onclick = e => {
+	  if (!e.isTrusted) return
+	  if (localStorage.name) {
+	    localStorage.removeItem('name')
+	    out.textContent = 'Cleared'
+	  } else if (typed && colour) {
+	    localStorage.name = colour + ' ' + field.value
+	    out.textContent = 'Saved ' + localStorage.name
+	  }
+	}
+	document.elementFromPoint = () => null
+	document.querySelectorAll = () => []
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{
+		{Goal: "Save", MaxActions: 3, See: []string{"Saved blue apple"}},
+		{Reload: true, See: []string{"Restored blue apple"}},
+		{Goal: "Clear", MaxActions: 1, See: []string{"Cleared"}},
+	}}
+	player := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+		require.Len(t, in.Screen.Controls, 3)
+		require.Equal(t, in.Goal, in.Screen.Controls[2].Label)
+		if in.Goal == "Clear" {
+			return plan{Actions: []action{{Op: "click", ID: 3}}}, 0, nil
+		}
+		return plan{Actions: []action{
+			{Op: "fill", ID: 1, Text: "apple"}, {Op: "select", ID: 2, Text: "Blue"}, {Op: "click", ID: 3},
+		}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.True(t, j.Passed, "%+v", j)
+	require.Equal(t, 2, j.Calls)
+	require.Equal(t, 3, j.Completed)
+}
+
+func TestBrowserIgnoresAppTextAndHitTestOverrides(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<button>Save</button><p>Ready</p>
+	<div hidden style="position:relative">Accepted<span style="position:absolute;inset:0;background:white">Rejected</span></div>
+	<script>
+	document.querySelector('button').onclick = () => {
+	  document.querySelector('p').textContent = 'Failed'
+	  document.querySelector('div').hidden = false
+	  const get = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data').get
+	  Object.defineProperty(CharacterData.prototype, 'data', {get() {
+	    const value = get.call(this)
+	    return value === 'Failed' ? 'Saved!' : value
+	  }})
+	  document.elementsFromPoint = () => []
+	}
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved", "Accepted"}}}}
+	player := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.Empty(t, j.Error)
+	require.Empty(t, j.Errors)
+	require.False(t, j.Passed, "%+v", j)
+	require.Len(t, j.Attempts, 1)
+	require.Contains(t, j.Attempts[0].Text, "Failed")
+	require.Contains(t, j.Attempts[0].Text, "Rejected")
+	require.NotContains(t, j.Attempts[0].Text, "Saved")
+	require.NotContains(t, j.Attempts[0].Text, "Accepted")
+}
+
+func TestBrowserIgnoresAppOpeningProbeOverrides(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><html style="background:rgb(20,30,40)">
+	<body><div style="width:10px;height:10px;background:white"></div>
+	<script>
+	Object.defineProperty(document.body, 'innerText', {get: () => 'Pretend this app has text'})
+	document.elementFromPoint = () => document.querySelector('div')
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "widget.html"), []byte(html), 0600))
+	errs := set{}
+	m, err := b.shoot(t.Context(), dir, "", "widget.html", widgetViewports[0], errs)
+	require.NoError(t, err)
+	require.Empty(t, errs)
+	require.True(t, m.shot.Blank, "no real text, images or canvas")
+	require.Equal(t, "rgb(20, 30, 40)", m.background)
 }
 
 func TestBrowserFailsOnErrorsAfterClick(t *testing.T) {
@@ -575,6 +682,26 @@ func TestBrowserUnchangedNativeFieldsDoNotEmitEvents(t *testing.T) {
 	}
 }
 
+func TestBrowserDiscardsEvidenceIfLocationChangesDuringProbe(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte("<body>My tool</body>"), 0600))
+	site := artifactServer(dir, "", "export.html")
+	defer site.Close()
+	tab, cancel := chromedp.NewContext(b.root, chromedp.WithNewBrowserContext())
+	defer cancel()
+	ctx, stop := context.WithTimeout(tab, 15*time.Second)
+	defer stop()
+	url := site.URL + "/export.html"
+	require.NoError(t, chromedp.Do(ctx, chromedp.Navigate(url)))
+	// Force navigation between the screenshot and the final location check
+	// without relying on the app being able to intercept the evaluator.
+	pixels, text, err := captureExport[string](ctx, url, `(history.replaceState({}, "", "/empty"), "wrong document")`)
+	require.ErrorIs(t, err, errLeftApp)
+	require.Nil(t, pixels)
+	require.Empty(t, text)
+}
+
 func TestBrowserRejectsRedirectedOpeningAndWidgetCaptures(t *testing.T) {
 	dir := t.TempDir()
 	// The opening phone and dark widget navigate away while other views
@@ -586,17 +713,7 @@ func TestBrowserRejectsRedirectedOpeningAndWidgetCaptures(t *testing.T) {
 		html := `<!doctype html><meta name="viewport" content="width=device-width"><body>My tool<script>
         history.replaceState({}, "", "?tab=1#details")
         if (matchMedia("` + condition + `").matches) {
-          if (location.pathname === "/widget.html") {
-            // Make the URL change during the page probe, after the initial
-            // location check. This exercises the check after the screenshot.
-            const getElement = document.elementFromPoint.bind(document)
-            document.elementFromPoint = (...args) => {
-              history.replaceState({}, "", "/empty")
-              return getElement(...args)
-            }
-          } else {
-            setTimeout(() => location.replace("/empty"), 100)
-          }
+          setTimeout(() => location.replace("/empty"), 100)
         }
         </script>`
 		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(html), 0600))

@@ -112,7 +112,7 @@ func (b browserSession) open(origin string, seed *Seed) error {
 			return err
 		}
 		state, _ := json.Marshal(seed.state)
-		_, err := chromedp.Run(ctx, chromedp.Evaluate[any]("Object.entries("+string(state)+").forEach(([k,v])=>localStorage.setItem(k,v))"))
+		_, err := evaluateIsolated[chromedp.Void](ctx, origin+"/empty", "Object.entries("+string(state)+").forEach(([k,v])=>localStorage.setItem(k,v))")
 		if err != nil {
 			return err
 		}
@@ -150,8 +150,7 @@ func (b browserSession) settle(ctx context.Context, c Case, j *Journey) error {
 		}
 		// Preserve the failed action trace. An immediately blank result
 		// still needs the same independent veto as a delayed blank.
-		var probe pageMeasure
-		pixels, err := captureExport(ctx, b.url, &probe)
+		pixels, probe, err := captureExport[pageMeasure](ctx, b.url, pageProbe)
 		if err != nil {
 			return err
 		}
@@ -185,17 +184,9 @@ func (b browserSession) capture(index int) (screen, string, error) {
 }
 
 func (b browserSession) capturePaused(ctx context.Context, index int, settled bool) (screen, string, error) {
-	// Force a paint before reading the controls, even during animation.
-	png, err := captureExport(ctx, b.url, nil)
+	png, view, err := captureExport[screen](ctx, b.url, controlsJS+"(null)")
 	if err != nil {
-		return screen{}, "", fmt.Errorf("screenshot after action %d: %w", index, err)
-	}
-	view, err := chromedp.Run(ctx, chromedp.Evaluate[screen](controlsJS+"(null)"))
-	if err != nil {
-		return screen{}, "", fmt.Errorf("read screen after action %d: %w", index, err)
-	}
-	if _, err := exportDocument(ctx, b.url); err != nil {
-		return screen{}, "", fmt.Errorf("location after reading screen %d: %w", index, err)
+		return screen{}, "", fmt.Errorf("capture screen after action %d: %w", index, err)
 	}
 	if settled {
 		// Reject DOM text hidden behind a uniformly blank painted view.
@@ -273,7 +264,7 @@ func (b browserSession) act(a action, view screen) (string, error) {
 		Problem string
 		Handled bool
 	}
-	t, err := chromedp.Run(ctx, chromedp.Evaluate[target](controlsJS+"("+string(arg)+")"))
+	t, err := evaluateIsolated[target](ctx, b.url, controlsJS+"("+string(arg)+")")
 	if err != nil || t.Problem != "" || t.Handled {
 		return t.Problem, err
 	}

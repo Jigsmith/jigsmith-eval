@@ -253,7 +253,7 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		chromedp.Sleep(1500*time.Millisecond), // let startup scripts and fonts settle
 	)
 	if err == nil {
-		pixels, err = captureExport(timed, url, &probe)
+		pixels, probe, err = captureExport[pageMeasure](timed, url, pageProbe)
 	}
 	if closeErr := drain(); err == nil {
 		err = closeErr
@@ -307,46 +307,69 @@ func hasContrast(pixels []byte) (bool, error) {
 
 var errLeftApp = errors.New("browser left the exported app")
 
-// Inspect the browser's main frame, independently of the app's JavaScript.
-// Hash and query state can change while staying in the exported document.
-func exportDocument(ctx context.Context, url string) (cdp.LoaderID, error) {
+// Inspect the main frame independently of page JavaScript. Only the
+// console drain may run on any document, including after a redirect.
+func mainFrame(ctx context.Context, url string) (*cdp.Frame, error) {
 	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	frame := tree.FrameTree.Frame
+	// Hash and query state can change within the exported document.
 	location, _, _ := strings.Cut(frame.URL, "?")
-	if frame.UnreachableURL != "" || location != url {
-		return "", errLeftApp
-	}
-	return frame.LoaderID, nil
-}
-
-// Only keep evidence if the same exported document was present on both
-// sides of capture. A navigation can happen even while Chromium paints.
-func captureExport(ctx context.Context, url string, probe *pageMeasure) ([]byte, error) {
-	before, err := exportDocument(ctx, url)
-	if err != nil {
-		return nil, err
-	}
-	if probe != nil {
-		*probe, err = chromedp.Run(ctx, chromedp.Evaluate[pageMeasure](pageProbe))
-		if err != nil {
-			return nil, err
-		}
-	}
-	png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
-	if err != nil {
-		return nil, err
-	}
-	after, err := exportDocument(ctx, url)
-	if err != nil {
-		return nil, err
-	}
-	if before != after {
+	if url != "" && (frame.UnreachableURL != "" || location != url) {
 		return nil, errLeftApp
 	}
-	return png, nil
+	return frame, nil
+}
+
+// Share the app's DOM, never its globals or patched browser prototypes.
+// Resolve the current frame and world on each call. A reload invalidates
+// previous execution contexts even when the URL and frame ID stay the same.
+func evaluateIsolated[T any](ctx context.Context, url, expression string) (T, error) {
+	var zero T
+	frame, err := mainFrame(ctx, url)
+	if err != nil {
+		return zero, err
+	}
+	world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{
+		FrameID: frame.ID, WorldName: "exhibit-eval",
+	})
+	if err != nil {
+		return zero, err
+	}
+	if world.ExecutionContextID == 0 {
+		return zero, errors.New("missing isolated browser execution context")
+	}
+	return chromedp.Run(ctx, chromedp.Evaluate[T](expression, func(p *runtime.EvaluateParams) {
+		p.ContextID = world.ExecutionContextID
+	}))
+}
+
+// Paint the page before inspecting it. Keep the pixels and observation
+// together only if the same exported document survived both operations.
+func captureExport[T any](ctx context.Context, url, expression string) ([]byte, T, error) {
+	var zero T
+	before, err := mainFrame(ctx, url)
+	if err != nil {
+		return nil, zero, err
+	}
+	pixels, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	if err != nil {
+		return nil, zero, err
+	}
+	observation, err := evaluateIsolated[T](ctx, url, expression)
+	if err != nil {
+		return nil, zero, err
+	}
+	after, err := mainFrame(ctx, url)
+	if err != nil {
+		return nil, zero, err
+	}
+	if before.LoaderID != after.LoaderID {
+		return nil, zero, errLeftApp
+	}
+	return pixels, observation, nil
 }
 
 func firstLine(s string) string {
@@ -493,16 +516,6 @@ func (b *browser) watchErrors(tab context.Context, errs set, action *atomic.Int3
 // Use an isolated world so that changes to the app's console cannot hide
 // the marker. Chromium delivers console events in order on this target.
 func markConsole(ctx context.Context, marker string) error {
-	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
-	if err != nil {
-		return err
-	}
-	world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{FrameID: tree.FrameTree.Frame.ID})
-	if err != nil {
-		return err
-	}
-	_, err = chromedp.Call(ctx, runtime.Evaluate, runtime.EvaluateParams{
-		ContextID: world.ExecutionContextID, Expression: fmt.Sprintf("console.debug(%q)", marker),
-	})
+	_, err := evaluateIsolated[chromedp.Void](ctx, "", fmt.Sprintf("console.debug(%q)", marker))
 	return err
 }
