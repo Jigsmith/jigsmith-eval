@@ -199,6 +199,8 @@ func runSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	runs := make([]*Run, len(jobs))
 	writeErrors := make([]error, len(jobs))
 	queue := make(chan int)
+	scheduling, stop := context.WithCancel(ctx)
+	defer stop()
 	var wg sync.WaitGroup
 	var logMu sync.Mutex
 	done := 0
@@ -207,15 +209,29 @@ func runSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 		go func() {
 			defer wg.Done()
 			for i := range queue {
+				if scheduling.Err() != nil {
+					return
+				}
 				jb := jobs[i]
 				r, err := grading.runOne(ctx, harnesses[jb.v.Name], jb.c, jb.rep, outDir)
 				if err != nil {
 					r.Error = err.Error()
 					writeErrors[i] = err
+				} else if opt.promotion != nil && r.Error != "" {
+					if r.Retryable {
+						writeErrors[i] = fmt.Errorf("%s: builder unavailable before first action. Retry with -resume: %s", r.Dir, r.Error)
+					} else {
+						writeErrors[i] = &failedBuild{r.Dir}
+					}
 				} else if r.Browser != nil && len(r.Browser.CaptureErrors) > 0 {
 					writeErrors[i] = fmt.Errorf("%s/%s: incomplete browser evidence: %s", r.Variant, r.Case, strings.Join(r.Browser.CaptureErrors, " | "))
 				} else if r.Journey != nil && r.Journey.Error != "" {
 					writeErrors[i] = fmt.Errorf("%s/%s: workflow evaluation failed: %s", r.Variant, r.Case, r.Journey.Error)
+				}
+				if opt.promotion != nil && writeErrors[i] != nil {
+					// Finish in-flight trials but avoid paying for more builds
+					// while a required measurement is unavailable.
+					stop()
 				}
 				runs[i] = r
 				logMu.Lock()
@@ -225,11 +241,13 @@ func runSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 			}
 		}()
 	}
+enqueue:
 	for i := range jobs {
-		if ctx.Err() != nil {
-			break
+		select {
+		case <-scheduling.Done():
+			break enqueue
+		case queue <- i:
 		}
-		queue <- i
 	}
 	close(queue)
 	wg.Wait()
@@ -265,7 +283,7 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 		}
 	}
 	defer func() {
-		if writeErr == nil && (e.promotion == nil || ctx.Err() == nil) {
+		if writeErr == nil {
 			writeErr = atomicJSON(filepath.Join(dir, "run.json"), r)
 		}
 	}()
@@ -283,7 +301,12 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 	}
 	if err != nil {
 		r.Error = err.Error()
+		if conv != nil {
+			r.ArtifactID = conv.ArtifactID
+		}
 		if conv == nil || conv.Source == "" {
+			r.Retryable = e.promotion != nil && unstartedBuild(r) &&
+				(conv == nil || errors.Is(err, errBuilderUnavailable) || errors.Is(err, context.Canceled))
 			return r, nil
 		}
 	}
@@ -306,7 +329,11 @@ func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
 	dir := filepath.Join(outDir, r.Dir)
 	var shots []string
 	if br != nil {
-		r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
+		if r.Browser == nil || len(r.Browser.CaptureErrors) != 0 {
+			before := r.Browser
+			r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
+			retainFailures(r.Browser, before)
+		}
 		if len(r.Browser.CaptureErrors) > 0 {
 			r.Checks = append(r.Checks, browserChecks(r.Browser)...)
 			if len(c.Workflow) > 0 {

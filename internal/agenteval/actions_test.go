@@ -73,6 +73,8 @@ func TestMissingActionEvidenceBlocks(t *testing.T) {
 		func(p *Process) { p.ActionEvents["exhibit_widget_saved"]++ },
 		func(p *Process) { delete(p.ActionEvents, "agent_settled") },
 		func(p *Process) { p.ToolCalls["get_state"] = -1 },
+		func(p *Process) { p.CancelledToolCalls = map[string]int{" ": 1} },
+		func(p *Process) { p.CancelledToolCalls = map[string]int{"get_state": 0} },
 		func(p *Process) { p.ActionEvents["exhibit_home_widget_saved"] = 0 },
 	} {
 		r := actionRun()

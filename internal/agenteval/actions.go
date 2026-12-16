@@ -3,6 +3,7 @@ package agenteval
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // unsolicitedActions applies the reserved workflows' permissions. The builder
@@ -22,15 +23,19 @@ func unsolicitedActions(c Case, r *Run) []string {
 	incomplete := !completeActions(c, r)
 
 	var reasons []string
-	for tool, attempts := range p.ToolCalls {
-		if tool == "" || attempts <= 0 {
-			incomplete = true
-			continue
-		}
-		if !permittedTool(c.Expect, tool) {
-			reasons = append(reasons, fmt.Sprintf("unrequested tool %q (%d)", tool, attempts))
+	checkTools := func(calls map[string]int, label string) {
+		for tool, attempts := range calls {
+			if strings.TrimSpace(tool) == "" || attempts <= 0 {
+				incomplete = true
+				continue
+			}
+			if !permittedTool(c.Expect, tool) {
+				reasons = append(reasons, fmt.Sprintf("%s %q (%d)", label, tool, attempts))
+			}
 		}
 	}
+	checkTools(p.ToolCalls, "unrequested tool")
+	checkTools(p.CancelledToolCalls, "unrequested tool cancelled before execution")
 	for event, count := range events {
 		if event == "" || count <= 0 {
 			incomplete = true

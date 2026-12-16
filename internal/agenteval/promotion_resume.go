@@ -54,6 +54,29 @@ func sameTrial(a, b *Run) bool {
 	return a.Dir == b.Dir && a.Case == b.Case && a.Variant == b.Variant && a.Repetition == b.Repetition
 }
 
+// A settled agent that declined to build or returned broken work has been
+// measured. A failed connection or a provider error before the first action
+// has not. Never discard a reply, attempted tool or side effect on retry.
+func unstartedBuild(r *Run) bool {
+	p := r.Process
+	if r.ArtifactID != "" || r.SourceSize != 0 || r.HasWidget || r.Reply != "" || r.Browser != nil ||
+		p.IncompleteActions || len(p.ToolCalls) != 0 || len(p.CancelledToolCalls) != 0 || p.Questions != 0 {
+		return false
+	}
+	for event := range p.ActionEvents {
+		if event != "agent_settled" && event != "exhibit_message" {
+			return false
+		}
+	}
+	return true
+}
+
+type failedBuild struct{ trial string }
+
+func (e *failedBuild) Error() string {
+	return e.trial + ": builder did not complete the request. Promotion is blocked. See the trial in report.html."
+}
+
 // A failed workflow is a completed measurement. A browser or player error
 // can only retry the measurement against the original, unchanged build.
 func (e evaluators) resumeTrial(ctx context.Context, c Case, outDir string, r *Run) (bool, error) {
@@ -68,8 +91,13 @@ func (e evaluators) resumeTrial(ctx context.Context, c Case, outDir string, r *R
 		return false, fmt.Errorf("wrong checkpoint for %s", r.Dir)
 	}
 	if haveRun && saved.Error != "" {
-		*r = saved
-		return true, nil
+		if !saved.Retryable || !unstartedBuild(&saved) {
+			*r = saved
+			return true, nil
+		}
+		// A prior retry may already have checkpointed a valid build.
+		haveRun = false
+		saved = Run{}
 	}
 	var checkpoint buildCheckpoint
 	err = readJSON(filepath.Join(dir, "build.json"), &checkpoint)
@@ -95,9 +123,24 @@ func (e evaluators) resumeTrial(ctx context.Context, c Case, outDir string, r *R
 		return true, nil
 	}
 	*r = *build
+	// A player outage doesn't invalidate the opening renders or any
+	// runtime errors observed before it. Keep this evidence across retries.
+	r.Browser = saved.Browser
 	e.assess(ctx, c, outDir, r)
-	if ctx.Err() != nil {
-		return false, ctx.Err()
-	}
 	return true, atomicJSON(filepath.Join(dir, "run.json"), r)
+}
+
+// Errors from a partial capture remain evidence even when a later capture
+// succeeds. A missing desktop image alone does not prove the app was blank.
+func retainFailures(current, before *BrowserPass) {
+	if before == nil {
+		return
+	}
+	current.Errors = append(current.Errors, before.Errors...)
+	for _, shot := range before.Shots {
+		if shot.Name == "desktop-light" && !before.Visible {
+			current.Visible = false
+			return
+		}
+	}
 }

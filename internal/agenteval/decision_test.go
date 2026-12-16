@@ -195,3 +195,33 @@ func TestNoPromotionWithBothFailingOrCosmeticSourceWins(t *testing.T) {
 	require.Equal(t, "blocked", d.Outcome)
 	require.Zero(t, d.Comparisons[0].Advantage)
 }
+
+// One net vote in twenty is exactly the minimum, even when every task
+// shows the same small advantage and each independent judge favors it.
+func TestExactFivePointMarginIsInconclusive(t *testing.T) {
+	s, _, panel, sampleVotes := sample(t)
+	s.Defaults.Repetitions = 10
+	pairs, err := pairTrials(s, trialMatrix(s))
+	require.NoError(t, err)
+	votes := make([][]Vote, len(pairs))
+	for i := range pairs {
+		votes[i] = slices.Clone(sampleVotes[0])
+		for j := range votes[i] {
+			if i%10 != 0 || i/10%2 != j {
+				votes[i][j].Winner = "tie"
+			}
+		}
+	}
+	d, err := decide(s, "nominee", pairs, panel, votes)
+	require.NoError(t, err)
+	require.Equal(t, interval{0.05, 0.05, 0.05}, d.Advantage)
+	require.Equal(t, "inconclusive", d.Outcome)
+	require.Len(t, d.Reasons, 1)
+	require.Contains(t, d.Reasons[0], "lower bound")
+	for i := 1; i < len(pairs); i += 10 {
+		votes[i][0].Winner = "proposed"
+	}
+	d, err = decide(s, "nominee", pairs, panel, votes)
+	require.NoError(t, err)
+	require.Equal(t, "promote", d.Outcome)
+}

@@ -71,15 +71,16 @@ func TestEventsMarkIncompleteToolEvidence(t *testing.T) {
 	start := `{"type":"tool_execution_start","toolCallId":"b","toolName":"codemode"}`
 	end := `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[]}}}`
 	for name, lines := range map[string][]string{
-		"malformed":           {"{"},
-		"no id":               {`{"type":"tool_execution_start","toolName":"get_state"}`},
-		"no start":            {end},
-		"unfinished":          {start},
-		"duplicate start":     {start, start, end},
-		"duplicate end":       {start, end, end},
-		"unexpected name":     {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"set_widget"}`},
-		"no codemode details": {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode"}`},
-		"missing nested tool": {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[{"id":"c","name":"set_home_widget"}]}}}`},
+		"malformed":            {"{"},
+		"no id":                {`{"type":"tool_execution_start","toolName":"get_state"}`},
+		"no start":             {end},
+		"unfinished":           {start},
+		"duplicate start":      {start, start, end},
+		"duplicate end":        {start, end, end},
+		"unexpected name":      {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"set_widget"}`},
+		"no codemode details":  {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode"}`},
+		"missing nested tool":  {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[{"id":"c","name":"set_home_widget"}]}}}`},
+		"unnamed cancellation": {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[{"id":"c","status":"cancelled"}]}}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var p Process
@@ -101,6 +102,37 @@ func TestCodemodeCancellationBeforeExecution(t *testing.T) {
 	tr.observe([]byte(`{"type":"agent_settled"}`))
 	assert.False(t, p.IncompleteActions)
 	assert.Zero(t, p.ToolCalls["create_artifact"])
+	assert.Equal(t, 1, p.CancelledToolCalls["create_artifact"])
+}
+
+func TestCancelledRequestsStillNeedPermission(t *testing.T) {
+	var p Process
+	tr := newEventTracker(&p)
+	for _, line := range []string{
+		`{"type":"tool_execution_start","toolCallId":"a","toolName":"create_artifact"}`,
+		`{"type":"exhibit_artifact_saved"}`,
+		`{"type":"tool_execution_end","toolCallId":"a","toolName":"create_artifact"}`,
+		`{"type":"tool_execution_start","toolCallId":"b","toolName":"codemode"}`,
+		`{"type":"tool_execution_start","toolCallId":"c","parentToolCallId":"b","toolName":"get_state"}`,
+		`{"type":"tool_execution_end","toolCallId":"c","parentToolCallId":"b","toolName":"get_state","isError":true}`,
+		`{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","isError":true,"result":{"details":{"calls":[{"id":"c","name":"get_state","status":"cancelled"},{"id":"d","name":"set_home_widget","status":"cancelled"},{"id":"e","name":"set_widget","status":"cancelled"}]}}}`,
+		`{"type":"turn_end"}`,
+		`{"type":"agent_settled"}`,
+	} {
+		tr.observe([]byte(line))
+	}
+	b, err := json.Marshal(p)
+	require.NoError(t, err)
+	var r Run
+	require.NoError(t, json.Unmarshal(b, &r.Process))
+	assert.False(t, r.Process.IncompleteActions)
+	assert.Equal(t, 3, r.Process.TotalToolCalls())
+	assert.Equal(t, map[string]int{"set_home_widget": 1, "set_widget": 1}, r.Process.CancelledToolCalls)
+	assert.Equal(t, []string{`unrequested tool cancelled before execution "set_home_widget" (1)`}, unsolicitedActions(Case{}, &r))
+	delete(r.Process.CancelledToolCalls, "set_home_widget")
+	assert.Empty(t, unsolicitedActions(Case{}, &r))
+	assert.Equal(t, []string{`unrequested tool cancelled before execution "set_widget" (1)`},
+		unsolicitedActions(Case{Expect: Expect{Widget: new(bool)}}, &r))
 }
 
 func TestProviderErrorsAreRemembered(t *testing.T) {

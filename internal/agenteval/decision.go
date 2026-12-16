@@ -21,33 +21,40 @@ type interval struct {
 }
 
 // Sample tasks with replacement, always carrying both prompts, all repetitions
-// and the entire panel together. A fixed seed makes a report reproducible.
-func pairedInterval(deltas []float64) interval {
+// and the entire panel together. Keep whole vote counts until the final
+// division so rounding cannot turn an exact five-point margin into a win.
+func pairedInterval(deltas []int, unitsPerTask int) interval {
 	rng := rand.New(rand.NewPCG(1, 42))
 	n := len(deltas)
-	var estimate float64
+	denominator := float64(n * unitsPerTask)
+	var estimate int
 	for _, d := range deltas {
 		estimate += d
 	}
-	samples := make([]float64, bootstrapSamples)
+	samples := make([]int, bootstrapSamples)
 	for i := range samples {
-		var sum float64
+		var sum int
 		for range n {
 			sum += deltas[rng.IntN(n)]
 		}
-		samples[i] = sum / float64(n)
+		samples[i] = sum
 	}
 	slices.Sort(samples)
-	return interval{estimate / float64(n), samples[bootstrapSamples/40], samples[bootstrapSamples-1-bootstrapSamples/40]}
+	return interval{
+		float64(estimate) / denominator,
+		float64(samples[bootstrapSamples/40]) / denominator,
+		float64(samples[bootstrapSamples-1-bootstrapSamples/40]) / denominator,
+	}
 }
 
 type comparison struct {
-	Case       string  `json:"case"`
-	Repetition int     `json:"repetition"`
-	Original   bool    `json:"original_passed"`
-	Proposed   bool    `json:"proposed_passed"`
-	Votes      []Vote  `json:"votes,omitempty"`
-	Advantage  float64 `json:"net_win"`
+	Case        string  `json:"case"`
+	Repetition  int     `json:"repetition"`
+	Original    bool    `json:"original_passed"`
+	Proposed    bool    `json:"proposed_passed"`
+	Votes       []Vote  `json:"votes,omitempty"`
+	VoteBalance int     `json:"proposed_minus_original_votes"`
+	Advantage   float64 `json:"net_win"`
 }
 
 type judgeTally struct {
@@ -58,6 +65,7 @@ type judgeTally struct {
 }
 
 type decision struct {
+	Seal        string       `json:"decision_sha256,omitempty"`
 	Nominee     string       `json:"nominee"`
 	Outcome     string       `json:"outcome"`
 	Reasons     []string     `json:"reasons,omitempty"`
@@ -182,7 +190,6 @@ func (d *decision) scorePair(p pair, panel []VisualJudge, votes []Vote) (compari
 	if len(votes) != len(panel) {
 		return trial, fmt.Errorf("%s #%d: missing panel votes", trial.Case, trial.Repetition)
 	}
-	score := 0
 	for j, v := range votes {
 		cfg := panel[j]
 		if v.Family != cfg.Family || v.Model != cfg.Model || v.Provider != cfg.Provider || v.Reason == "" {
@@ -191,10 +198,10 @@ func (d *decision) scorePair(p pair, panel []VisualJudge, votes []Vote) (compari
 		switch v.Winner {
 		case "original":
 			d.Judges[j].Original++
-			score--
+			trial.VoteBalance--
 		case "proposed":
 			d.Judges[j].Proposed++
-			score++
+			trial.VoteBalance++
 		case "tie":
 			d.Judges[j].Ties++
 		default:
@@ -202,15 +209,14 @@ func (d *decision) scorePair(p pair, panel []VisualJudge, votes []Vote) (compari
 		}
 		d.Cost += v.CostUSD
 	}
-	trial.Advantage = float64(score) / float64(len(panel))
+	trial.Advantage = float64(trial.VoteBalance) / float64(len(panel))
 	return trial, nil
 }
 
 // Compute one paired difference per task. A regression within any task is
 // decisive even if a different task gains more completions.
-func (d *decision) taskDelta(c Case, pairs []pair, panel []VisualJudge, votes [][]Vote) (float64, float64, error) {
-	var oldPass, newPass, oldSteps, newSteps int
-	var visual float64
+func (d *decision) taskDelta(c Case, pairs []pair, panel []VisualJudge, votes [][]Vote) (int, int, error) {
+	var oldPass, newPass, oldSteps, newSteps, visual int
 	for i, p := range pairs {
 		if p.task.ID != c.ID || p.original.Repetition != i+1 {
 			return 0, 0, fmt.Errorf("misaligned comparison for %s", c.ID)
@@ -225,9 +231,7 @@ func (d *decision) taskDelta(c Case, pairs []pair, panel []VisualJudge, votes []
 		if trial.Proposed {
 			newPass++
 		}
-		if trial.Original && trial.Proposed {
-			visual += trial.Advantage
-		}
+		visual += trial.VoteBalance
 		oldSteps += p.original.Journey.Completed
 		newSteps += p.proposed.Journey.Completed
 		d.Comparisons = append(d.Comparisons, trial)
@@ -240,7 +244,7 @@ func (d *decision) taskDelta(c Case, pairs []pair, panel []VisualJudge, votes []
 	if newPass <= len(pairs)/2 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%s: proposed workflow passed only %d of %d trials", c.ID, newPass, len(pairs)))
 	}
-	return float64(newPass-oldPass) / float64(len(pairs)), visual / float64(len(pairs)), nil
+	return newPass - oldPass, visual, nil
 }
 
 func decide(s *Suite, nominee string, pairs []pair, panel []VisualJudge, votes [][]Vote) (*decision, error) {
@@ -255,7 +259,7 @@ func decide(s *Suite, nominee string, pairs []pair, panel []VisualJudge, votes [
 	for _, cfg := range panel {
 		d.Judges = append(d.Judges, judgeTally{Family: cfg.Family})
 	}
-	net, workflow, visual := make([]float64, n), make([]float64, n), make([]float64, n)
+	net, workflow, visual := make([]int, n), make([]int, n), make([]int, n)
 	for i, c := range s.Cases {
 		start, end := i*reps, (i+1)*reps
 		var err error
@@ -263,9 +267,11 @@ func decide(s *Suite, nominee string, pairs []pair, panel []VisualJudge, votes [
 		if err != nil {
 			return nil, err
 		}
-		net[i] = workflow[i] + visual[i]
+		net[i] = workflow[i]*len(panel) + visual[i]
 	}
-	d.Advantage, d.Completion, d.Visual = pairedInterval(net), pairedInterval(workflow), pairedInterval(visual)
+	d.Advantage = pairedInterval(net, reps*len(panel))
+	d.Completion = pairedInterval(workflow, reps)
+	d.Visual = pairedInterval(visual, reps*len(panel))
 	if len(d.Reasons) > 0 {
 		d.Outcome = "blocked"
 		return d, nil

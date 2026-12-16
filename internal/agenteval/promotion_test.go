@@ -117,8 +117,11 @@ func TestOnlySuccessfulPromotionReplacesSelected(t *testing.T) {
 			data, err = os.ReadFile(selected)
 			require.NoError(t, err)
 			require.Equal(t, expected+"\n", string(data))
-			_, err = st.execute(t.Context(), opt, true, run, testPanel(st, "proposed"))
-			require.ErrorContains(t, err, "already finalized")
+			// Even an inconclusive decision is final. A resume must never
+			// spend more on builders or allow a judge to change a vote.
+			resumed, err := st.execute(t.Context(), opt, true, nil, nil)
+			require.NoError(t, err)
+			require.Equal(t, d, resumed)
 			_, err = st.execute(t.Context(), opt, false, run, testPanel(st, "proposed"))
 			require.ErrorContains(t, err, "fresh directory")
 		})
@@ -245,4 +248,101 @@ func TestInterruptedPanelReusesTheSameVoteAndScreenshots(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, b.Dir, "phone-light.png"), replacement, 0600))
 	_, err = st.collect(t.Context(), opt, pairs, testPanel(st, "proposed"))
 	require.ErrorContains(t, err, "visual evidence changed")
+}
+
+func TestPromotionRepairsInterruptedFinalization(t *testing.T) {
+	st, opt := frozenStudy(t)
+	p := Promotion{SearchDir: st.search, Config: "../../evals/reserved/promotion.yaml"}
+	// Stop immediately after committing the outcome, before publication.
+	blockReport := filepath.Join(opt.OutDir, "decision.md")
+	run := func(ctx context.Context, s *Suite, o Options) (*Results, error) {
+		require.NoError(t, os.Mkdir(blockReport, 0700))
+		return runMatrix(ctx, s, o)
+	}
+	_, err := st.execute(t.Context(), opt, false, run, testPanel(st, "proposed"))
+	require.Error(t, err)
+	require.NoError(t, os.Remove(blockReport))
+	require.FileExists(t, filepath.Join(opt.OutDir, "decision.json"))
+	require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
+	selected := filepath.Join(st.search, "selected.md")
+
+	// The next attempt reaches the history write but the role export fails.
+	require.NoError(t, os.Mkdir(selected+".tmp", 0700))
+	next, err := p.plan(3)
+	require.NoError(t, err)
+	_, err = next.execute(t.Context(), opt, true, nil, nil)
+	require.Error(t, err)
+	require.Equal(t, st.n.history.Nominee, loadHistory(t, st.search).Recommendation)
+	data, err := os.ReadFile(selected)
+	require.NoError(t, err)
+	require.Equal(t, st.n.original+"\n", string(data))
+	require.NoError(t, os.Remove(selected+".tmp"))
+
+	// No runner or judges are available. Only the committed decision is used.
+	next, err = p.plan(3)
+	require.NoError(t, err)
+	d, err := next.execute(t.Context(), opt, true, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, "promote", d.Outcome)
+	data, err = os.ReadFile(selected)
+	require.NoError(t, err)
+	require.Equal(t, st.n.proposed+"\n", string(data))
+	d.Outcome = "blocked"
+	require.NoError(t, atomicJSON(filepath.Join(opt.OutDir, "decision.json"), d))
+	_, err = next.execute(t.Context(), opt, true, nil, nil)
+	require.ErrorContains(t, err, "saved decision differs")
+}
+
+func TestMeasuredBuilderFailureIsFinal(t *testing.T) {
+	st, opt := frozenStudy(t)
+	run := func(context.Context, *Suite, Options) (*Results, error) {
+		return &Results{Runs: []*Run{{Error: "never produced an app", Process: Process{CostUSD: 0.14}}}}, errors.Join(&failedBuild{"runs/proposed/task/r1"})
+	}
+	d, err := st.execute(t.Context(), opt, false, run, nil)
+	require.NoError(t, err)
+	require.Equal(t, "blocked", d.Outcome)
+	require.Empty(t, d.Comparisons)
+	require.NotContains(t, d.markdown(), "95%")
+	require.Contains(t, d.markdown(), "runs/proposed/task/r1")
+	require.Equal(t, 0.14, d.Cost)
+	d2, err := st.execute(t.Context(), opt, true, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, d, d2)
+	require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
+}
+
+func TestLegacySearchDoesNotReselectAnUnconfirmedWinner(t *testing.T) {
+	for _, migrateFirst := range []bool{false, true} {
+		st, opt := frozenStudy(t)
+		legacy := *st.n.history
+		legacy.Recommendation, legacy.Nominee, legacy.AdapterDigest = legacy.Nominee, "", ""
+		require.NoError(t, legacy.save(st.search))
+		require.NoError(t, legacy.export(st.search, st.n.original))
+		chosen := func() string {
+			raw, err := os.ReadFile(filepath.Join(st.search, "selected.md"))
+			require.NoError(t, err)
+			return string(raw)
+		}
+		require.Equal(t, st.n.proposed+"\n", chosen())
+		s, o, search := testSearch(t)
+		s.Variants[0] = Variant{Name: "baseline", Provider: "opencode-go", Model: "deepseek-v4.1-flash", Thinking: "low"}
+		o.info.Digest = "test-adapter"
+		o.OutDir = st.search
+		search.Resume = true
+		if migrateFirst {
+			require.NoError(t, Evolve(t.Context(), s, o, search))
+			require.Equal(t, st.n.original+"\n", chosen())
+		}
+		p := Promotion{SearchDir: st.search, Config: "../../evals/reserved/promotion.yaml"}
+		next, err := p.plan(3)
+		require.NoError(t, err)
+		require.Equal(t, legacy.Recommendation, next.n.history.Nominee)
+		d, err := next.execute(t.Context(), opt, false, runMatrix, testPanel(st, "tie"))
+		require.NoError(t, err)
+		require.Equal(t, "inconclusive", d.Outcome)
+		require.Equal(t, st.n.original+"\n", chosen())
+		require.NoError(t, Evolve(t.Context(), s, o, search))
+		require.Equal(t, st.n.original+"\n", chosen())
+		require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
+	}
 }

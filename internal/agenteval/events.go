@@ -117,8 +117,17 @@ func (t *eventTracker) checkNestedCalls(raw json.RawMessage) {
 	}
 	for _, nested := range result.Details.Calls {
 		call, seen := t.calls[nested.ID]
-		// Pi can cancel a queued call before it starts.
+		// A queued request can be cancelled before it produces a start
+		// event. Keep the requested operation visible to the permission gate.
 		if !seen && nested.Status == "cancelled" {
+			if strings.TrimSpace(nested.Name) == "" {
+				t.p.IncompleteActions = true
+				continue
+			}
+			if t.p.CancelledToolCalls == nil {
+				t.p.CancelledToolCalls = make(map[string]int)
+			}
+			t.p.CancelledToolCalls[nested.Name]++
 			continue
 		}
 		if !seen || !call.done || call.name != nested.Name {

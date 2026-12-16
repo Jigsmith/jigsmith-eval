@@ -8,6 +8,10 @@ import (
 func (d *decision) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Prompt promotion\n\n**%s** · %s · %d tasks × %d repetitions\n\n", d.Outcome, d.Nominee, d.Tasks, d.Repetitions)
+	if len(d.Comparisons) == 0 {
+		fmt.Fprintf(&b, "The comparison stopped before scoring. The incumbent stays selected.\n\n%s\n\nReported cost $%.4f. [Partial report](report.html)\n", strings.Join(d.Reasons, "\n"), d.Cost)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Original workflows passed %d/%d. Proposed workflows passed %d/%d.\n\n", d.Original, len(d.Comparisons), d.Proposed, len(d.Comparisons))
 	b.WriteString("| Paired result | Estimate | 95% task bootstrap interval |\n|---|---:|---:|\n")
 	row := func(label string, x interval) {

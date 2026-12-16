@@ -77,6 +77,9 @@ in `promotion/plan.json` before the first model call.
    A/B order, neutral filenames and a fresh tool-free Pi session. A vote
    needs a reason and the four digits visible on a separate image. This
    catches many image-delivery failures. It cannot guarantee sound judgment.
+   The runner verifies that screenshots stay on the exported document. It
+   records the provider and model that Pi reports and rejects a mismatch.
+   If Pi omits this metadata, the configured identity is all we have.
 3. A win for the proposal counts +1, a loss −1 and a tie 0. Average the
    judges' votes for each comparable pair. Average the repetitions within
    each task, then give each task equal weight. For example, if only one
@@ -98,10 +101,10 @@ in `promotion/plan.json` before the first model call.
 
 The action check allows ordinary artifact work, permitted gallery tiles,
 session reads and a limited set of utility tools. It inspects nested tool
-calls and save events. A native Home Screen definition, user-state write,
-connector operation or unknown tool is outside the permissions of these
-tasks. This covers observable agent activity. It cannot catch arbitrary
-side effects inside generated HTML.
+calls, including canceled requests, and save events. A native Home Screen
+widget, user-state write, connector operation or unknown tool is outside
+the permissions of these tasks. This covers observable agent activity.
+It cannot catch arbitrary side effects inside generated HTML.
 
 ## Read or resume a run
 
@@ -117,12 +120,23 @@ side effects inside generated HTML.
   Inspect the report and exact wording before making a production change.
 
 Use one writer per search directory. After interruption, repeat the command
-with `-resume` and identical inputs. Completed trials, including failed
-workflows, are reused. A player or capture error can be retried against the
-saved build. Valid votes are checked against their screenshots and reused.
-An interrupted call can incur charges again. A completed decision is final.
-The reported cost describes the retained trials and votes, so provider bills
-can differ after retries.
+with `-resume` and identical inputs. An evaluation outage stops new builds
+while in-flight trials finish.
+
+- A connection or provider failure before the first observed builder action
+  can be retried. A builder that settles without saving an app, or fails
+  after taking action, blocks promotion. No interval is reported for a
+  partial sample.
+- Completed trials, including failed workflows, are reused. A player or
+  capture error can be retried against the saved build. An observed runtime
+  error still counts after a successful retry. Valid votes are checked
+  against their screenshots and reused.
+- A completed decision is final. If writing the report or selected role
+  was interrupted, `-resume` verifies the decision against the frozen plan
+  and restores the files without repeating any model calls.
+
+An interrupted call can incur charges again. The reported cost describes
+the retained trials and votes, so provider bills can differ after retries.
 
 Older checkpoints used `recommendation` for the preliminary winner. Resuming
 an old search or starting promotion treats it as a nomination and returns

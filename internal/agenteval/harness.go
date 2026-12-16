@@ -54,6 +54,10 @@ type conversation struct {
 	Events     [][]byte
 }
 
+// A failed request or provider error can be retried during promotion only
+// when there is no observed builder activity to discard.
+var errBuilderUnavailable = errors.New("builder unavailable")
+
 // converse runs one case: a session in create mode (or on the seeded
 // artifact), the prompt, each follow-up after the previous turn settles, then
 // the saved artifact read back through the API.
@@ -105,7 +109,7 @@ func (h *harness) converse(ctx context.Context, c Case) (*conversation, error) {
 	for i, message := range append([]string{c.Prompt}, c.Followups...) {
 		if err := h.call(ctx, "POST", "/api/agent/sessions/"+created.ID+"/prompt",
 			map[string]any{"message": message}, nil); err != nil {
-			convErr = fmt.Errorf("send message %d: %w", i+1, err)
+			convErr = fmt.Errorf("%w: send message %d: %w", errBuilderUnavailable, i+1, err)
 			break
 		}
 		if err := h.awaitSettle(ctx, path, events, c, conv, tracker); err != nil {
@@ -178,7 +182,7 @@ func (h *harness) awaitSettle(ctx context.Context, path string, events *bufio.Sc
 			conv.ArtifactID = ev.ArtifactID
 		case "agent_settled":
 			if tracker.providerError != "" {
-				return fmt.Errorf("provider error: %s", tracker.providerError)
+				return fmt.Errorf("%w: provider error: %s", errBuilderUnavailable, tracker.providerError)
 			}
 			return nil
 		case "exhibit_stream_gap", "exhibit_session_closed":
@@ -204,9 +208,9 @@ func (h *harness) awaitSettle(ctx context.Context, path string, events *bufio.Sc
 		return ctx.Err()
 	}
 	if err := events.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errBuilderUnavailable, err)
 	}
-	return errors.New("the event stream closed before the turn settled")
+	return fmt.Errorf("%w: the event stream closed before the turn settled", errBuilderUnavailable)
 }
 
 // readArtifact reads what was saved through the same API a browser uses.

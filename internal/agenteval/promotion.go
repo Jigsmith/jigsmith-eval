@@ -171,9 +171,6 @@ func (st *study) freeze(opt Options, resume bool) error {
 		if !reflect.DeepEqual(saved, plan) {
 			return fmt.Errorf("promotion inputs differ from the frozen plan")
 		}
-		if _, err := os.Stat(filepath.Join(dir, "decision.json")); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("promotion already finalized, see %s", dir)
-		}
 	} else {
 		if err := os.Mkdir(dir, 0700); err != nil {
 			return fmt.Errorf("promotion requires a fresh directory or -resume: %w", err)
@@ -187,12 +184,7 @@ func (st *study) freeze(opt Options, resume bool) error {
 			return err
 		}
 	}
-	// Also return legacy searches to the incumbent until the gate clears.
-	h.Recommendation = "control"
-	if err := h.export(st.search, st.n.original); err != nil {
-		return err
-	}
-	return h.save(st.search)
+	return nil
 }
 
 func (st *study) execute(ctx context.Context, opt Options, resume bool, run evaluateSuite, panel []visualJudge) (*decision, error) {
@@ -202,10 +194,39 @@ func (st *study) execute(ctx context.Context, opt Options, resume bool, run eval
 	if err := st.freeze(opt, resume); err != nil {
 		return nil, err
 	}
+	if resume {
+		// A decision is terminal. Repair any interrupted exports without
+		// asking the builder, browser player or judges to repeat a trial.
+		d, err := readDecision(opt.OutDir)
+		if err != nil {
+			return nil, err
+		}
+		if d != nil {
+			return d, st.publish(opt.OutDir, d)
+		}
+	}
+	// Also return legacy searches to the incumbent until the gate clears.
+	if err := st.selectRole("control"); err != nil {
+		return nil, err
+	}
 	opt.promotion = &promotionRun{prompts: st.n.prompts, resume: resume}
 	res, err := run(ctx, st.suite, opt)
 	if err != nil {
-		return nil, err
+		var failure *failedBuild
+		if !errors.As(err, &failure) || ctx.Err() != nil {
+			return nil, err
+		}
+		// A measured builder failure is terminal. State why the study
+		// stopped instead of printing confidence intervals for a subset.
+		d := &decision{Nominee: st.n.history.Nominee, Outcome: "blocked", Reasons: []string{failure.Error()},
+			Tasks: len(st.suite.Cases), Repetitions: st.suite.Defaults.Repetitions}
+		for _, r := range res.Runs {
+			d.Cost += r.Process.CostUSD
+			if r.Journey != nil {
+				d.Cost += r.Journey.CostUSD
+			}
+		}
+		return d, st.commit(opt.OutDir, d)
 	}
 	pairs, err := pairTrials(st.suite, res)
 	if err != nil {
@@ -223,22 +244,7 @@ func (st *study) execute(ctx context.Context, opt Options, resume bool, run eval
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(opt.OutDir, "decision.md"), []byte(d.markdown()), 0600); err != nil {
-		return nil, err
-	}
-	if err := atomicJSON(filepath.Join(opt.OutDir, "decision.json"), d); err != nil {
-		return nil, err
-	}
-	if d.Outcome == "promote" {
-		h.Recommendation = h.Nominee
-		if err := h.save(st.search); err != nil {
-			return nil, err
-		}
-		if err := h.export(st.search, st.n.original); err != nil {
-			return nil, err
-		}
-	}
-	return d, nil
+	return d, st.commit(opt.OutDir, d)
 }
 
 // Save a valid vote before calling the next judge. Resume must verify the
