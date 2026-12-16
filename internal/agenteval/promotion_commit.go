@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 )
 
 // The decision is the commit point. Bind it to the exact frozen plan so a
@@ -43,6 +44,27 @@ func readDecision(dir string) (*decision, error) {
 		return nil, fmt.Errorf("saved decision differs from the committed comparison")
 	}
 	return &d, nil
+}
+
+func (st *study) recoverDecision(dir string) (*decision, error) {
+	d, err := readDecision(dir)
+	if err != nil || d == nil {
+		return nil, err
+	}
+	var saved studyPlan
+	if err := readJSON(filepath.Join(dir, "plan.json"), &saved); err != nil {
+		return nil, err
+	}
+	// No binaries are executed on this path. Use their committed identities
+	// while validating the search, roles, reserved requests and judge panel.
+	expected, err := st.design(saved.Adapter, saved.Pi, saved.Chromium)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(expected, saved) || d.Nominee != saved.Nominee {
+		return nil, fmt.Errorf("promotion inputs differ from the frozen plan")
+	}
+	return d, st.publish(dir, d)
 }
 
 func (st *study) commit(dir string, d *decision) error {

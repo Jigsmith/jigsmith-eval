@@ -55,6 +55,7 @@ func TestPromotionOnlyRetriesUnstartedBuilds(t *testing.T) {
 	for _, proc := range []Process{
 		{ToolCalls: map[string]int{"set_home_widget": 1}},
 		{CancelledToolCalls: map[string]int{"set_state": 1}},
+		{UnstartedToolCalls: map[string]int{"set_home_widget": 1}},
 		{ActionEvents: map[string]int{"exhibit_home_widget_saved": 1}},
 		{IncompleteActions: true},
 	} {
@@ -68,9 +69,12 @@ func TestRetainPartialCaptureFailures(t *testing.T) {
 		if desktop {
 			before.Shots = []Shot{{Name: "desktop-light"}}
 		}
+		partial := &BrowserPass{CaptureErrors: []string{"desktop failed"}}
+		retainFailures(partial, before)
+		require.Empty(t, partial.Shots)
 		current := &BrowserPass{Visible: true}
-		retainFailures(current, before)
-		require.Equal(t, !desktop, current.Visible)
+		retainFailures(current, partial)
+		require.Equal(t, !desktop, current.allVisible())
 		require.Equal(t, before.Errors, current.Errors)
 		require.Empty(t, current.CaptureErrors)
 	}
@@ -109,4 +113,42 @@ func TestBrowserPromotionKeepsRuntimeFailureAfterPlayerRecovery(t *testing.T) {
 	var d decision
 	d.check(p)
 	require.Contains(t, strings.Join(d.Reasons, " "), "runtime error")
+}
+
+func TestFailedFollowupCannotBeRebuilt(t *testing.T) {
+	var sessions atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/agent/sessions":
+			sessions.Add(1)
+			fmt.Fprintln(w, `{"id":"one","sse_ticket":"one"}`)
+		case "/api/agent/sessions/one/events":
+			fmt.Fprintln(w, `data: {"type":"exhibit_artifact_saved","artifactId":"saved"}`)
+			fmt.Fprintln(w, `data: {"type":"agent_settled"}`)
+			fmt.Fprintln(w, `data: {"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"service unavailable"}}`)
+			fmt.Fprintln(w, `data: {"type":"agent_settled"}`)
+		case "/api/artifacts/saved":
+			fmt.Fprintln(w, `{"title":"Partial","body":"<p>saved before failure</p>"}`)
+		case "/api/artifacts/saved/export":
+			fmt.Fprintln(w, `<p>saved before failure</p>`)
+		}
+	}))
+	defer server.Close()
+	h := &harness{variant: Variant{Name: "proposed"}, baseURL: server.URL, client: server.Client()}
+	e := evaluators{promotion: &promotionRun{}}
+	c := Case{ID: "task", Prompt: "Build it", Followups: []string{"Change the counter"}, Timeout: Duration{time.Minute}}
+	root := t.TempDir()
+	r, err := e.runOne(t.Context(), h, c, 1, root)
+	require.NoError(t, err)
+	require.Contains(t, r.Error, "service unavailable")
+	require.Positive(t, r.SourceSize)
+	require.False(t, r.Retryable)
+	require.Nil(t, r.Browser)
+	require.Empty(t, r.Checks, "a failed builder must stop before any assessments")
+	require.FileExists(t, filepath.Join(root, r.Dir, "artifact.html"))
+	e.promotion.resume = true
+	recovered, err := e.runOne(t.Context(), h, c, 1, root)
+	require.NoError(t, err)
+	require.Equal(t, r, recovered)
+	require.Equal(t, int32(1), sessions.Load())
 }

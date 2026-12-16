@@ -99,6 +99,18 @@ func Promote(ctx context.Context, opt Options, p Promotion) error {
 	if p.DryRun {
 		return nil
 	}
+	if p.Resume {
+		// A finished comparison only needs local files. Do not require
+		// credentials, a browser or a working model service to restore it.
+		done, err := st.recoverDecision(opt.OutDir)
+		if err != nil {
+			return err
+		}
+		if done != nil {
+			fmt.Fprintln(opt.Log, "Reused the committed decision. No model calls.")
+			return done.report(opt)
+		}
+	}
 	if opt.Chromium == "off" {
 		return fmt.Errorf("promotion requires Chromium")
 	}
@@ -126,6 +138,10 @@ func Promote(ctx context.Context, opt Options, p Promotion) error {
 	if err != nil {
 		return err
 	}
+	return d.report(opt)
+}
+
+func (d *decision) report(opt Options) error {
 	fmt.Fprint(opt.Log, d.markdown())
 	fmt.Fprintln(opt.Log, "Evidence in", opt.OutDir)
 	if d.Outcome != "promote" {
@@ -146,38 +162,31 @@ type studyPlan struct {
 	Margin   float64       `json:"minimum_net_advantage"`
 }
 
-// Persist the exact design and roles before running the first reserved task.
-// A completed comparison, including a loss or a tie, is terminal.
-func (st *study) freeze(opt Options, resume bool) error {
-	dir, h := opt.OutDir, st.n.history
+func (st *study) design(adapter, pi, chromium string) (studyPlan, error) {
+	h := st.n.history
 	hash := sha256.New()
 	if err := json.NewEncoder(hash).Encode([]any{st.n.prompts, playerPrompt, controlsJS, panelPrompt, bootstrapSamples}); err != nil {
-		return err
+		return studyPlan{}, err
 	}
 	for _, f := range st.n.builder.Extensions {
 		b, err := os.ReadFile(f)
 		if err != nil {
-			return err
+			return studyPlan{}, err
 		}
 		fmt.Fprintf(hash, "%x", sha256.Sum256(b))
 	}
-	plan := studyPlan{h.Nominee, h.Fingerprint, st.suite, st.judges, opt.info.Digest, opt.PiBin, opt.Chromium, fmt.Sprintf("%x", hash.Sum(nil)), minNetAdvantage}
-	spec := filepath.Join(dir, "plan.json")
-	if resume {
-		var saved studyPlan
-		if err := readJSON(spec, &saved); err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(saved, plan) {
-			return fmt.Errorf("promotion inputs differ from the frozen plan")
-		}
-	} else {
-		if err := os.Mkdir(dir, 0700); err != nil {
-			return fmt.Errorf("promotion requires a fresh directory or -resume: %w", err)
-		}
-		if err := atomicJSON(spec, plan); err != nil {
-			return err
-		}
+	return studyPlan{h.Nominee, h.Fingerprint, st.suite, st.judges, adapter, pi, chromium, fmt.Sprintf("%x", hash.Sum(nil)), minNetAdvantage}, nil
+}
+
+// Persist the exact design and roles before running the first reserved task.
+func (st *study) freeze(opt Options, resume bool) error {
+	dir := opt.OutDir
+	plan, err := st.design(opt.info.Digest, opt.PiBin, opt.Chromium)
+	if err != nil {
+		return err
+	}
+	if err := plan.initialize(dir, resume); err != nil {
+		return err
 	}
 	for i, role := range []string{st.n.original, st.n.proposed} {
 		if err := os.WriteFile(st.suite.Variants[i].SystemPromptFile, []byte(role+"\n"), 0600); err != nil {
@@ -187,23 +196,47 @@ func (st *study) freeze(opt Options, resume bool) error {
 	return nil
 }
 
+func (plan studyPlan) initialize(dir string, resume bool) error {
+	spec := filepath.Join(dir, "plan.json")
+	if !resume {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			return fmt.Errorf("promotion requires a fresh directory or -resume: %w", err)
+		}
+		return atomicJSON(spec, plan)
+	}
+	var saved studyPlan
+	if err := readJSON(spec, &saved); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(saved, plan) {
+			return fmt.Errorf("promotion inputs differ from the frozen plan")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "decision.json")); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("promotion already finalized, see %s", dir)
+		}
+		return nil
+	}
+	// An interruption before the first atomic rename can only leave an
+	// empty directory or the temporary plan. Never adopt unbound trials.
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range files {
+		if entry.Name() != "plan.json.tmp" || !entry.Type().IsRegular() {
+			return fmt.Errorf("missing frozen plan in a nonempty comparison")
+		}
+	}
+	return atomicJSON(spec, plan)
+}
+
 func (st *study) execute(ctx context.Context, opt Options, resume bool, run evaluateSuite, panel []visualJudge) (*decision, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if err := st.freeze(opt, resume); err != nil {
 		return nil, err
-	}
-	if resume {
-		// A decision is terminal. Repair any interrupted exports without
-		// asking the builder, browser player or judges to repeat a trial.
-		d, err := readDecision(opt.OutDir)
-		if err != nil {
-			return nil, err
-		}
-		if d != nil {
-			return d, st.publish(opt.OutDir, d)
-		}
 	}
 	// Also return legacy searches to the incumbent until the gate clears.
 	if err := st.selectRole("control"); err != nil {

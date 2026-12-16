@@ -119,7 +119,7 @@ func TestOnlySuccessfulPromotionReplacesSelected(t *testing.T) {
 			require.Equal(t, expected+"\n", string(data))
 			// Even an inconclusive decision is final. A resume must never
 			// spend more on builders or allow a judge to change a vote.
-			resumed, err := st.execute(t.Context(), opt, true, nil, nil)
+			resumed, err := st.recoverDecision(opt.OutDir)
 			require.NoError(t, err)
 			require.Equal(t, d, resumed)
 			_, err = st.execute(t.Context(), opt, false, run, testPanel(st, "proposed"))
@@ -270,7 +270,7 @@ func TestPromotionRepairsInterruptedFinalization(t *testing.T) {
 	require.NoError(t, os.Mkdir(selected+".tmp", 0700))
 	next, err := p.plan(3)
 	require.NoError(t, err)
-	_, err = next.execute(t.Context(), opt, true, nil, nil)
+	_, err = next.recoverDecision(opt.OutDir)
 	require.Error(t, err)
 	require.Equal(t, st.n.history.Nominee, loadHistory(t, st.search).Recommendation)
 	data, err := os.ReadFile(selected)
@@ -281,7 +281,12 @@ func TestPromotionRepairsInterruptedFinalization(t *testing.T) {
 	// No runner or judges are available. Only the committed decision is used.
 	next, err = p.plan(3)
 	require.NoError(t, err)
-	d, err := next.execute(t.Context(), opt, true, nil, nil)
+	p.Resume = true
+	var log bytes.Buffer
+	offline := Options{Log: &log, Repetitions: 3, Adapter: "/missing/adapter", PiBin: "/missing/pi", Chromium: "off", Env: func(string) string { t.Fatal("unexpected credential lookup"); return "" }}
+	require.NoError(t, Promote(t.Context(), offline, p))
+	require.Contains(t, log.String(), "Reused the committed decision")
+	d, err := readDecision(opt.OutDir)
 	require.NoError(t, err)
 	require.Equal(t, "promote", d.Outcome)
 	data, err = os.ReadFile(selected)
@@ -289,7 +294,7 @@ func TestPromotionRepairsInterruptedFinalization(t *testing.T) {
 	require.Equal(t, st.n.proposed+"\n", string(data))
 	d.Outcome = "blocked"
 	require.NoError(t, atomicJSON(filepath.Join(opt.OutDir, "decision.json"), d))
-	_, err = next.execute(t.Context(), opt, true, nil, nil)
+	_, err = next.recoverDecision(opt.OutDir)
 	require.ErrorContains(t, err, "saved decision differs")
 }
 
@@ -305,7 +310,7 @@ func TestMeasuredBuilderFailureIsFinal(t *testing.T) {
 	require.NotContains(t, d.markdown(), "95%")
 	require.Contains(t, d.markdown(), "runs/proposed/task/r1")
 	require.Equal(t, 0.14, d.Cost)
-	d2, err := st.execute(t.Context(), opt, true, nil, nil)
+	d2, err := st.recoverDecision(opt.OutDir)
 	require.NoError(t, err)
 	require.Equal(t, d, d2)
 	require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
@@ -344,5 +349,24 @@ func TestLegacySearchDoesNotReselectAnUnconfirmedWinner(t *testing.T) {
 		require.NoError(t, Evolve(t.Context(), s, o, search))
 		require.Equal(t, st.n.original+"\n", chosen())
 		require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
+	}
+}
+
+func TestPromotionRecoversOnlyEmptyInitialization(t *testing.T) {
+	for _, file := range []string{"", "plan.json.tmp", "runs", "decision.json", "original.md"} {
+		st, opt := frozenStudy(t)
+		require.NoError(t, os.Mkdir(opt.OutDir, 0700))
+		if file != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(opt.OutDir, file), []byte("interrupted"), 0600))
+		}
+		err := st.freeze(opt, true)
+		if file == "" || file == "plan.json.tmp" {
+			require.NoError(t, err)
+			require.FileExists(t, filepath.Join(opt.OutDir, "plan.json"))
+			require.NoError(t, st.freeze(opt, true))
+		} else {
+			require.ErrorContains(t, err, "missing frozen plan")
+			require.NoFileExists(t, filepath.Join(opt.OutDir, "plan.json"))
+		}
 	}
 }

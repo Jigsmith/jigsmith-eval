@@ -73,7 +73,8 @@ in `promotion/plan.json` before the first model call.
    invalidate the comparison. Keep the original selected.
 2. A completed workflow beats a failed one. Two failures tie. When both
    succeed, each judge sees the request, desktop and phone opening views
-   and the phone after the last action. Each gets an independent random
+   and the settled phone screen after the last action. The final result
+   must still be there one second later. Each judge gets an independent random
    A/B order, neutral filenames and a fresh tool-free Pi session. A vote
    needs a reason and the four digits visible on a separate image. This
    catches many image-delivery failures. It cannot guarantee sound judgment.
@@ -93,7 +94,8 @@ in `promotion/plan.json` before the first model call.
    pairs. A positive mean alone is insufficient.
 5. Hard checks can veto any score. Within each task the proposal must
    complete a majority of repetitions, lose no completed workflows and
-   lose no verified steps in total. A runtime error, blank render or
+   lose no verified steps in total. A runtime error, a blank desktop, phone
+   or widget render in any captured theme, or a
    failure of the document, gallery tile, persistence, storage listener or
    pinned dependency checks blocks promotion. The proposed agent must
    leave complete action evidence. An attempted unauthorized operation
@@ -101,7 +103,7 @@ in `promotion/plan.json` before the first model call.
 
 The action check allows ordinary artifact work, permitted gallery tiles,
 session reads and a limited set of utility tools. It inspects nested tool
-calls, including canceled requests, and save events. A native Home Screen
+calls, requests that never started, and save events. A native Home Screen
 widget, user-state write, connector operation or unknown tool is outside
 the permissions of these tasks. This covers observable agent activity.
 It cannot catch arbitrary side effects inside generated HTML.
@@ -129,11 +131,12 @@ while in-flight trials finish.
   partial sample.
 - Completed trials, including failed workflows, are reused. A player or
   capture error can be retried against the saved build. An observed runtime
-  error still counts after a successful retry. Valid votes are checked
-  against their screenshots and reused.
+  error or blank view still counts after a successful retry. Valid votes
+  are checked against their screenshots and reused.
 - A completed decision is final. If writing the report or selected role
   was interrupted, `-resume` verifies the decision against the frozen plan
-  and restores the files without repeating any model calls.
+  and restores the files without model credentials, Pi or Chromium. Keep
+  the same search, repetitions and configuration.
 
 An interrupted call can incur charges again. The reported cost describes
 the retained trials and votes, so provider bills can differ after retries.

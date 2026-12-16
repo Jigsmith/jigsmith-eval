@@ -60,7 +60,7 @@ func sameTrial(a, b *Run) bool {
 func unstartedBuild(r *Run) bool {
 	p := r.Process
 	if r.ArtifactID != "" || r.SourceSize != 0 || r.HasWidget || r.Reply != "" || r.Browser != nil ||
-		p.IncompleteActions || len(p.ToolCalls) != 0 || len(p.CancelledToolCalls) != 0 || p.Questions != 0 {
+		p.IncompleteActions || len(p.ToolCalls) != 0 || len(p.CancelledToolCalls) != 0 || len(p.UnstartedToolCalls) != 0 || p.Questions != 0 {
 		return false
 	}
 	for event := range p.ActionEvents {
@@ -137,10 +137,12 @@ func retainFailures(current, before *BrowserPass) {
 		return
 	}
 	current.Errors = append(current.Errors, before.Errors...)
+	for _, name := range before.BlankViews {
+		current.recordBlank(name)
+	}
 	for _, shot := range before.Shots {
-		if shot.Name == "desktop-light" && !before.Visible {
-			current.Visible = false
-			return
+		if shot.Blank || shot.Name == "desktop-light" && !before.Visible {
+			current.recordBlank(shot.Name)
 		}
 	}
 }

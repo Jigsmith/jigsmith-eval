@@ -269,10 +269,10 @@ type evaluators struct {
 }
 
 // runOne runs and scores one conversation, writing its files as it goes.
-func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, outDir string) (r *Run, writeErr error) {
+func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, outDir string) (*Run, error) {
 	rel := filepath.Join("runs", h.variant.Name, c.ID, fmt.Sprintf("r%d", rep))
 	dir := filepath.Join(outDir, rel)
-	r = &Run{Variant: h.variant.Name, Case: c.ID, Repetition: rep, Dir: filepath.ToSlash(rel), StartedAt: time.Now().UTC()}
+	r := &Run{Variant: h.variant.Name, Case: c.ID, Repetition: rep, Dir: filepath.ToSlash(rel), StartedAt: time.Now().UTC()}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return r, err
 	}
@@ -282,12 +282,7 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 			return r, err
 		}
 	}
-	defer func() {
-		if writeErr == nil {
-			writeErr = atomicJSON(filepath.Join(dir, "run.json"), r)
-		}
-	}()
-
+	runPath := filepath.Join(dir, "run.json")
 	if len(c.Workflow) > 0 {
 		r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Failure: "no artifact to exercise"}
 	}
@@ -295,32 +290,38 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 	r.Duration = time.Since(r.StartedAt).Seconds()
 	if conv != nil {
 		r.Process, r.Reply = conv.Process, conv.Reply
-		if writeErr := writeConversation(dir, conv); writeErr != nil {
-			return r, writeErr
-		}
+		r.ArtifactID, r.Title, r.SourceSize, r.HasWidget = conv.ArtifactID, conv.Title, len(conv.Source), conv.Widget != ""
 	}
 	if err != nil {
 		r.Error = err.Error()
-		if conv != nil {
-			r.ArtifactID = conv.ArtifactID
-		}
-		if conv == nil || conv.Source == "" {
-			r.Retryable = e.promotion != nil && unstartedBuild(r) &&
-				(conv == nil || errors.Is(err, errBuilderUnavailable) || errors.Is(err, context.Canceled))
-			return r, nil
+		if e.promotion != nil {
+			r.Retryable = unstartedBuild(r) && (conv == nil || errors.Is(err, errBuilderUnavailable) || errors.Is(err, context.Canceled))
+			// Even a failed follow-up may leave a working app. Commit the
+			// failure first. Never assess or reroll that partial result.
+			if err := atomicJSON(runPath, r); err != nil || conv == nil {
+				return r, err
+			}
+			return r, writeConversation(dir, conv)
 		}
 	}
-	r.ArtifactID, r.Title, r.SourceSize, r.HasWidget = conv.ArtifactID, conv.Title, len(conv.Source), conv.Widget != ""
+	if conv != nil {
+		if err := writeConversation(dir, conv); err != nil {
+			return r, err
+		}
+	}
+	if conv == nil || conv.Source == "" {
+		return r, atomicJSON(runPath, r)
+	}
 
 	r.Checks = runChecks(c, conv)
 	r.Consistency = measureConsistency(parseDocument(conv.Source))
-	if e.promotion != nil && r.Error == "" {
+	if e.promotion != nil {
 		if err := saveBuild(dir, r); err != nil {
 			return r, err
 		}
 	}
 	e.assess(ctx, c, outDir, r)
-	return r, nil
+	return r, atomicJSON(runPath, r)
 }
 
 // assess grades the saved export in the browser before asking the judge.
@@ -345,6 +346,12 @@ func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
 		if len(c.Workflow) > 0 {
 			r.Journey = br.play(ctx, c, dir, e.player)
 			r.Journey.Player = e.suite.Player
+			if attempts := r.Journey.Attempts; len(attempts) > 0 {
+				last := attempts[len(attempts)-1]
+				if last.Settled && strings.TrimSpace(last.Text) == "" {
+					r.Browser.recordBlank("final workflow screen")
+				}
+			}
 			r.Browser.Errors = append(r.Browser.Errors, r.Journey.Errors...)
 			r.Checks = append(r.Checks, r.Journey.check())
 		}
