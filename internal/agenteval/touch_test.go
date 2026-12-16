@@ -6,9 +6,19 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestScrollDeadlineCoversEverySwipe(t *testing.T) {
+	require.Equal(t, 15*time.Second, (action{Op: "click", ID: 1}).timeout())
+	for delta, seconds := range map[int]int{1: 15, -15: 15, 633: 15, -634: 30, 1500: 45, 2000: 60, -2000: 60} {
+		a := action{Op: "scroll", Y: &delta}
+		require.NoError(t, a.validate())
+		require.Equal(t, time.Duration(seconds)*time.Second, a.timeout())
+	}
+}
 
 func TestBrowserPhoneTouch(t *testing.T) {
 	b := testBrowser(t)

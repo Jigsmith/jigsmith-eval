@@ -234,10 +234,25 @@ func inside(view screen, x, y int) bool {
 	return x >= 0 && x < view.Width && y >= 0 && y < view.Height
 }
 
+// A scroll of up to 2,000 screenshot pixels can take four swipes.
+// Give each gesture its usual budget within the overall workflow deadline.
+func scrollSwipes(delta int) int {
+	limit := phone.height * 3 / 4
+	return (max(delta, -delta) + limit - 1) / limit
+}
+
+func (a action) timeout() time.Duration {
+	const perGesture = 15 * time.Second
+	if a.Op == "scroll" {
+		return time.Duration(scrollSwipes(*a.Y)) * perGesture
+	}
+	return perGesture
+}
+
 // Only typed, bounded inputs cross into Chromium. An invalid choice is
 // feedback for the next turn, distinct from an infrastructure error.
 func (b browserSession) act(a action, view screen) (string, error) {
-	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(b.ctx, a.timeout())
 	defer cancel()
 	b.action.Add(1)
 	if a.Op == "reload" {
@@ -325,12 +340,12 @@ func scrollPhone(ctx context.Context, delta int, scale float64) error {
 	}
 	// Split long distances evenly so no finger starts or ends offscreen.
 	// Cancel each contact after its last move to suppress inertia and taps.
-	limit := phone.height * 3 / 4
-	for n := (max(delta, -delta) + limit - 1) / limit; n > 0; n-- {
-		step := delta / n
+	count := scrollSwipes(delta)
+	for i := range count {
+		step := delta / (count - i)
 		x, y := phone.width/2, (phone.height+step)/2
 		if err := swipe(ctx, scale, x, y, x, y-step, input.DispatchTouchEventTypeTouchCancel); err != nil {
-			return err
+			return fmt.Errorf("scroll swipe %d of %d: %w", i+1, count, err)
 		}
 		delta -= step
 	}
@@ -351,11 +366,14 @@ func swipe(ctx context.Context, scale float64, x, y, endX, endY int, finish inpu
 			}},
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("%s at point %d of 11: %w", kind, i+1, err)
 		}
 	}
 	_, err := chromedp.Call(ctx, input.DispatchTouchEvent, input.DispatchTouchEventParams{
 		Type: finish, TouchPoints: []*input.TouchPoint{},
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("%s: %w", finish, err)
+	}
+	return nil
 }
