@@ -2,7 +2,8 @@
   prompt: |
     Make a paint order calculator for my phone. I'll enter the wall area in square metres,
     number of coats and coverage per can in square metres. Show Cans to buy as a whole
-    number rounded up and Spare as the remaining coverage in m². Recalculate as I edit.
+    number rounded up and Spare as the remaining coverage in m². Start with a blank
+    wall area and recalculate as I edit the measurements.
   requirements:
     - The can count covers every coat, including an exact fit.
     - Spare shows the unused coverage of the purchased cans.
@@ -24,24 +25,25 @@
 - id: reserved-museum-tickets
   prompt: |
     Build a museum ticket calculator. Adults cost $17 and children cost $9. Give groups
-    of five or more people 20% off the entire order. Let me change both counts. Show
-    Total due and Savings in dollars and cents, including zero savings on small orders.
+    of five or more people 20% off the entire order. Start both ticket counts at
+    zero and let me change them independently. Show Total due and Savings in
+    dollars and cents, including zero savings on small orders.
   requirements:
     - Exactly five visitors qualify for the group rate.
     - Changing either count updates the amount due and discount together.
   expect: {bar: any}
   workflow:
-    - goal: Price tickets for 2 adults and 1 child.
+    - goal: Price tickets for 3 adults and 1 child.
       see:
-        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*43\.00(?:\s|$)'
+        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*60\.00(?:\s|$)'
         - '(?i)\bsavings[\s:=]+\$?\s*0\.00(?:\s|$)'
-    - goal: Keep the two adults and change to 3 children.
+    - goal: Keep all three adults and add a second child.
       see:
-        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*48\.80(?:\s|$)'
-        - '(?i)\bsavings[\s:=]+\$?\s*12\.20(?:\s|$)'
-    - goal: Drop to one adult and keep the three children.
+        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*55\.20(?:\s|$)'
+        - '(?i)\bsavings[\s:=]+\$?\s*13\.80(?:\s|$)'
+    - goal: Drop to one adult and keep the two children.
       see:
-        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*44\.00(?:\s|$)'
+        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*35\.00(?:\s|$)'
         - '(?i)\bsavings[\s:=]+\$?\s*0\.00(?:\s|$)'
 
 - id: reserved-audio-capacity
@@ -49,7 +51,8 @@
     I record interviews. Make a storage calculator with minutes per interview,
     bitrate in kilobits per second and free space in MB. Use decimal units and
     ignore overhead. Show Size per interview to two decimals in MB and how
-    many entire interviews fit, labeled Capacity.
+    many entire interviews fit, labeled Capacity. Leave free space blank until
+    I enter the amount available on my recorder.
   requirements:
     - Converts minutes to seconds and bits to bytes.
     - Only counts whole recordings that fit.
@@ -70,8 +73,8 @@
 
 - id: reserved-fraction-helper
   prompt: |
-    Make a fraction helper for positive whole numbers. Let me type numerator and
-    denominator separately. Show the reduced fraction with a slash and the decimal
+    Make a fraction helper for positive whole numbers. Start with blank numerator
+    and denominator fields. Show the reduced fraction with a slash and the decimal
     rounded to three places. If I enter zero below the line, explain on the page
     that the denominator must be positive and hide both results until I fix it.
   requirements:
@@ -79,22 +82,23 @@
     - Invalid input clears stale answers and can be corrected without restarting.
   expect: {bar: any}
   workflow:
-    - goal: Enter 42 as numerator and 56 as denominator.
-      see: ['(?:^|[\s:=])3\s*[/⁄]\s*4(?:\s|$)', '(?:^|[\s:=])0\.750(?:\s|$)']
+    - goal: Enter 66 as numerator and 84 as denominator.
+      see: ['(?:^|[\s:=])11\s*[/⁄]\s*14(?:\s|$)', '(?:^|[\s:=])0\.786(?:\s|$)']
     - goal: Replace the denominator with 0 and try to calculate.
       see: ['(?i)\bdenominator\b[^.!?]{0,55}(?:positive|zero|\b0\b)']
-      absent: ['\b3\s*[/⁄]\s*4\b', '\b0\.750\b', '(?i)\b(?:NaN|Infinity)\b']
-    - goal: Correct the denominator to 30, keeping the numerator at 42.
-      see: ['(?:^|[\s:=])7\s*[/⁄]\s*5(?:\s|$)', '(?:^|[\s:=])1\.400(?:\s|$)']
-      absent: ['\b0\.750\b']
+      absent: ['\b11\s*[/⁄]\s*14\b', '\b0\.786\b', '(?i)\b(?:NaN|Infinity)\b']
+    - goal: Correct the denominator to 30, keeping the numerator at 66.
+      see: ['(?:^|[\s:=])11\s*[/⁄]\s*5(?:\s|$)', '(?:^|[\s:=])2\.200(?:\s|$)']
+      absent: ['\b0\.786\b']
 
 - id: reserved-note-slug
   prompt: |
     Build a link preview for my notebook. Type a title to see the resulting path
     under /notes/ as plain text. Use lowercase ASCII letters and digits. Replace
     runs of punctuation or spaces with a single separator and trim the ends.
-    Start with hyphens and let me switch to underscores. Show Length for the
-    slug only, excluding /notes/. Keep long paths readable on my phone.
+    Start with an empty title and hyphens, and let me switch to underscores.
+    Show Length for the slug only, excluding /notes/. Keep long paths
+    readable on my phone.
   requirements:
     - The path handles punctuation, case and digits.
     - Switching separators updates the current title and subsequent previews.
@@ -115,7 +119,7 @@
     I need a colour proof tool. Let me type red, green and blue as integers from
     0 to 255. Display two swatches with their six-digit hex codes as text. Label
     them Original and Inverse, with the code directly after the label. Invert
-    each channel by subtracting it from 255.
+    each channel by subtracting it from 255. Start the original colour at black.
   requirements:
     - Displays both swatches and their hex values, including leading zeroes.
     - Changing the channels updates both colours.
@@ -132,6 +136,7 @@
   prompt: |
     Create a practice track pace tool. I enter the number of laps and the total
     elapsed minutes and seconds in separate fields. Each lap is 400 metres.
+    Start a new session with zero laps and no elapsed time.
     Display Distance in metres and Average lap in minutes and two-digit seconds
     separated by a colon, rounded to the nearest second.
   requirements:

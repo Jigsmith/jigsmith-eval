@@ -24,8 +24,8 @@
   prompt: |
     Make a little logic lab with switches A and B and a choice of AND, OR
     or XOR. Start on AND with both switches off. Draw the current gate and
-    light a lamp for a true result. Give a text summary under the drawing
-    in the form "0 AND 0 = 0" that updates after every change.
+    light a lamp for a true result. Under the drawing, show the live equation
+    labeled Current, starting with "Current 0 AND 0 = 0".
   requirements:
     - The lamp and equation reflect both switches.
     - Changing the gate preserves the inputs.
@@ -33,24 +33,24 @@
   expect: {bar: any}
   workflow:
     - goal: Turn on switch B only.
-      see: ['(?i)\b0\s*AND\s*1\s*=\s*0\b']
+      see: ['(?i)\bcurrent[\s:]+0\s*AND\s*1\s*=\s*0\b']
     - goal: Change to the XOR gate.
-      see: ['(?i)\b0\s*XOR\s*1\s*=\s*1\b']
-      absent: ['(?i)\b0\s*AND\s*1\s*=\s*0\b']
+      see: ['(?i)\bcurrent[\s:]+0\s*XOR\s*1\s*=\s*1\b']
+      absent: ['(?i)\bcurrent[\s:]+0\s*AND\s*1\s*=\s*0\b']
     - goal: Turn on A as well.
-      see: ['(?i)\b1\s*XOR\s*1\s*=\s*0\b']
-      absent: ['(?i)\b0\s*XOR\s*1\s*=\s*1\b']
+      see: ['(?i)\bcurrent[\s:]+1\s*XOR\s*1\s*=\s*0\b']
+      absent: ['(?i)\bcurrent[\s:]+0\s*XOR\s*1\s*=\s*1\b']
     - goal: Leave both switches on and choose OR.
-      see: ['(?i)\b1\s*OR\s*1\s*=\s*1\b']
-      absent: ['(?i)\b1\s*XOR\s*1\s*=\s*0\b']
+      see: ['(?i)\bcurrent[\s:]+1\s*OR\s*1\s*=\s*1\b']
+      absent: ['(?i)\bcurrent[\s:]+1\s*XOR\s*1\s*=\s*0\b']
 
 - id: reserved-rhythm-copy
   prompt: |
     Make a visual rhythm game for a phone. The target is Tap, Rest, Tap, Clap.
     Provide large Tap, Rest and Clap pads. Show my sequence in words under
     Attempt and a count labeled Beats. Automatically check the fourth beat
-    and give Feedback of "Try again" or "In sync". Keep the attempt
-    visible until I clear it with a reset button.
+    and give Feedback of "Try again" or "In sync". Start at zero beats
+    and keep the attempt visible until I clear it with a reset button.
   requirements:
     - Tapping the pads builds an ordered four-beat pattern.
     - The fourth beat produces immediate feedback.
@@ -105,6 +105,7 @@
     backward for negative ones and wrap around at each end of the alphabet.
     Leave spaces, digits and punctuation alone. Keep the capital letters and
     show Result followed by the transformed phrase as ordinary text.
+    Start with an empty phrase and a shift of zero.
   requirements:
     - Shifts wrap both ways and preserve letter case.
     - Digits, punctuation and spacing survive edits.
@@ -126,8 +127,9 @@
     Badgers and Swifts against Otters. Tap a team in each match to advance
     it to the final. Display the finalists as plain text labeled Finalist 1
     and Finalist 2, in semifinal order, and the winner as Champion. Use
-    Pending for undecided slots. If I change either semifinal winner, clear
-    the old champion. Keep the bracket between visits.
+    Pending for undecided slots. Start with all matches undecided.
+    If I change either semifinal winner, clear the old champion.
+    Keep the bracket between visits.
   requirements:
     - Each semifinal controls its own place in the final.
     - The champion survives a reload.
@@ -160,8 +162,9 @@
     Build a pocket gallery of three original geometric illustrations named
     Dune, Kite and Ripple in that order. Show one work at a time, starting
     with Dune. Make Previous and Next wrap around. Caption the current piece
-    with its title and position such as Dune, 1 of 3. Let me star individual
-    pieces and print Starred or Unstarred next to the current caption.
+    with its title and position such as Dune, 1 of 3. Start with no stars.
+    Let me star individual pieces and print Starred or Unstarred next
+    to the current caption.
   requirements:
     - All three artworks have distinct illustrations.
     - Moving past either end wraps around.
@@ -185,7 +188,7 @@
     reading order. Give me controls to rotate the whole square clockwise by
     90 degrees and flip it left to right. Print the current row letters as
     two plain text pairs labeled Top and Bottom. Count transformations under
-    Moves. Reset should restore the initial layout and zero moves.
+    Moves. Start at zero. Reset should restore the initial layout and zero moves.
   requirements:
     - Rotating and reflecting change the tile arrangement correctly.
     - The row readouts always agree with the puzzle.

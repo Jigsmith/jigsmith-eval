@@ -4,7 +4,8 @@
     17:40. I type my arrival time at the terminal. I must arrive at least
     15 minutes before a boat leaves. Show my earliest eligible departure
     under Next boat and the full Wait in minutes from arrival. Use 24-hour
-    times. When I am too late, show No sailing today instead of a result.
+    times. Leave arrival blank until I enter it. When I am too late, show
+    No sailing today instead of a result.
   requirements:
     - Makes a connection at the exact check-in deadline.
     - Skips missed sailings and reports the actual wait.
@@ -28,7 +29,8 @@
     last page I already finished and the number of days left. Distribute the
     unread pages evenly with any extra pages on the earliest days. Show a
     reading plan with each day number followed by its inclusive page range,
-    like Day 1, pages 9–20. Make long plans easy to scan on a phone.
+    like Day 1, pages 9–20. Start with an empty form. Make long plans easy
+    to scan on a phone.
   requirements:
     - Day one starts after the last page read.
     - Ranges have no gaps, assign extra pages first and end on the final page.
@@ -92,7 +94,8 @@
     needed to mix, bake and cool a batch in sequence. Work backwards from
     pickup. Show each stage labeled Mix, Bake or Cool followed by its start
     time in 24-hour format. After a time that falls before midnight on the
-    preceding day, add the words previous day.
+    preceding day, add the words previous day. Leave the schedule empty
+    until I set a pickup time.
   requirements:
     - Each stage starts early enough to complete all subsequent stages.
     - Changing the bake duration leaves cooling time fixed.
@@ -148,6 +151,7 @@
     I want a calendar for recycling pickups. I enter the first pickup date and
     choose weekly or fortnightly service. Show the next three pickups after
     the supplied date, in chronological order. Use YYYY-MM-DD for all results.
+    On the first visit, start with weekly service and no date selected.
     Keep the first date and frequency between visits.
   requirements:
     - The schedule advances by seven or fourteen calendar days as selected.
@@ -207,7 +211,8 @@
     seven and trips per day. Compare three options, Singles at $3 per ride,
     Daily at $8 per travel day or Weekly at $22 for the week. Highlight
     the cheapest. Give me a compact summary with Best followed by that
-    option's name, then Cost followed by its dollar total.
+    option's name, then Cost followed by its dollar total. Initially assume
+    one trip on a single day.
   requirements:
     - Compares the cost of all rides with day passes and one weekly pass.
     - Changing either input updates the highlighted option and total.

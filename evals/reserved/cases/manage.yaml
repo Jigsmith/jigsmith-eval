@@ -96,8 +96,8 @@
     Make an empty dinner invitation list. For each invitation I save a household
     name and party size. Replies start as Pending and I can change them to
     Yes or No. Show each name immediately followed by its reply as plain text.
-    Show a Seats needed total counting people who said Yes. Remember the list
-    and replies next time.
+    Show the number of saved households under Invitations and count people
+    who said Yes under Seats needed. Remember the list and replies next time.
   requirements:
     - A household has its own reply and party size.
     - The seat count includes only accepted parties and responds to corrections.
@@ -105,9 +105,13 @@
   expect: {bar: any, persistence: true}
   workflow:
     - goal: Save an invitation for "Rivers" with a party size of 4.
-      see: ['(?i)\brivers[\s:·|—–-]+pending\b', '(?i)\bseats\s+needed[\s:]+0\b']
+      see:
+        - '(?i)\binvitations[\s:]+1\b'
+        - '(?i)\brivers[\s:·|—–-]+pending\b'
+        - '(?i)\bseats\s+needed[\s:]+0\b'
     - goal: Save a second invitation for "Rivera" with a party size of 3.
       see:
+        - '(?i)\binvitations[\s:]+2\b'
         - '(?i)\brivers[\s:·|—–-]+pending\b'
         - '(?i)\brivera[\s:·|—–-]+pending\b'
         - '(?i)\bseats\s+needed[\s:]+0\b'
@@ -198,7 +202,7 @@
 
 - id: reserved-photo-picks
   prompt: |
-    Make a photo selection log using filenames only. I add a filename, then
+    Make an empty photo selection log using filenames only. I add a filename, then
     mark each shot as Keep or Skip. Every entry starts as Unrated. Print the
     filename and current rating together, followed by the controls. Count
     unreviewed shots under Remaining. Keep my choices between visits.
