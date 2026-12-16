@@ -93,7 +93,9 @@ in `promotion/plan.json` before the first model call.
    catches many image-delivery failures. It cannot guarantee sound judgment.
    The runner verifies that screenshots stay on the exported document. It
    records the provider and model that Pi reports and rejects a mismatch.
-   If Pi omits this metadata, the configured identity is all we have.
+   If Pi omits this metadata, the configured identity is all we have. An
+   aborted response or failed Pi process cannot cast a vote, even when
+   it returned valid JSON.
 4. A win for the proposal counts +1, a loss −1 and a tie 0. Average the
    judges' votes for each comparable pair. Average the repetitions within
    each task, then give each task equal weight. For example, if only one

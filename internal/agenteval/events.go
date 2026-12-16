@@ -200,17 +200,25 @@ func (t *eventTracker) observeMessage(raw json.RawMessage) {
 		t.p.CacheRead += int64(msg.Usage.CacheRead)
 		t.p.CostUSD += msg.Usage.Cost.Total
 	}
-	if msg.StopReason == "error" {
-		t.providerError = msg.ErrorMessage
-		if t.providerError == "" {
-			t.providerError = "the provider returned an error"
-		}
+	t.providerError = assistantFailure(msg.StopReason, msg.ErrorMessage)
+	if t.providerError != "" {
 		return
 	}
-	t.providerError = ""
 	if text = strings.TrimSpace(text); text != "" {
 		t.lastReply = text
 	}
+}
+
+// A failed Pi message may include apparently complete text, even when
+// the runtime did not supply an error message.
+func assistantFailure(stopReason, message string) string {
+	if stopReason != "error" && stopReason != "aborted" {
+		return ""
+	}
+	if strings.TrimSpace(message) == "" {
+		return "assistant stopped with " + stopReason
+	}
+	return message
 }
 
 // contentText flattens a message's content, a string or a list of parts, to

@@ -219,7 +219,7 @@ func (p piCall) invoke(ctx context.Context, message string, files []string) (piR
 	if reply.providerErr != "" {
 		return reply, fmt.Errorf("provider error: %s", reply.providerErr)
 	}
-	if runErr != nil && reply.text == "" {
+	if runErr != nil {
 		return reply, fmt.Errorf("%w: %s", runErr, firstLine(stderr.String()))
 	}
 	return reply, nil
@@ -304,14 +304,17 @@ func lastAssistantReply(stream []byte) (reply piReply) {
 			continue
 		}
 		reply.cost += ev.Message.Usage.Cost.Total
-		if ev.Message.StopReason == "error" {
-			reply.providerErr = ev.Message.ErrorMessage
+		if failure := assistantFailure(ev.Message.StopReason, ev.Message.ErrorMessage); failure != "" {
+			reply = piReply{providerErr: failure, cost: reply.cost}
 			continue
 		}
 		if t := contentText(ev.Message.Content); strings.TrimSpace(t) != "" {
 			reply.text, reply.providerErr = t, ""
 			reply.provider, reply.model = ev.Message.Provider, ev.Message.Model
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return piReply{providerErr: err.Error(), cost: reply.cost}
 	}
 	return reply
 }

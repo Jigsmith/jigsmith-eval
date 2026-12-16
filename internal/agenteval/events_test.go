@@ -183,6 +183,9 @@ func TestProviderErrorsAreRemembered(t *testing.T) {
 	tr := newEventTracker(&p)
 	tr.observe([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"rate limited"}}`))
 	assert.Equal(t, "rate limited", tr.providerError)
+	tr.observe([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"aborted","content":"done"}}`))
+	assert.Contains(t, tr.providerError, "aborted")
+	assert.Empty(t, tr.lastReply)
 }
 
 func TestStreamingDeltasAreNotKept(t *testing.T) {

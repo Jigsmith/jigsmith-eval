@@ -195,6 +195,20 @@ exec %q -test.run '^TestPanelPiDouble$' -- --panel-double "$@"
 	require.Empty(t, rejected.Winner)
 	require.Equal(t, []JudgeSource{{Provider: "one", Model: "fallback"}}, rejected.Reported)
 
+	// Neither an aborted completion nor a failing subprocess can cast a
+	// vote, even if stdout contains a valid choice, identity and image code.
+	for _, tc := range []struct{ script, want string }{
+		{strings.Replace(script, "--panel-double", "--panel-double --aborted", 1), "aborted"},
+		{strings.Replace(script, "exec ", "", 1) + "exit 1\n", "exit status 1"},
+	} {
+		require.NoError(t, os.WriteFile(pi, []byte(tc.script), 0700))
+		vote, err := panel[0].Compare(t.Context(), c, dir, a, b)
+		require.ErrorContains(t, err, tc.want)
+		require.Equal(t, 1, vote.Calls)
+		require.InDelta(t, 0.002, vote.CostUSD, 1e-10)
+		require.Empty(t, vote.Winner)
+	}
+
 	// Make the first response malformed. Check that Pi receives the same
 	// attachments both times, including the same card.
 	retry := `#!/bin/sh
@@ -287,5 +301,9 @@ func TestPanelPiDouble(t *testing.T) {
 	if slices.Contains(os.Args, "--fallback") {
 		model = "fallback"
 	}
-	fmt.Printf(`{"type":"message_end","message":{"role":"assistant","provider":"one","model":"%s","content":"{\"winner\":\"A\",\"reason\":\"A is clearer\",\"code\":\"%s\"}","usage":{"cost":{"total":0.002}}}}`+"\n", model, code)
+	reason := "stop"
+	if slices.Contains(os.Args, "--aborted") {
+		reason = "aborted"
+	}
+	fmt.Printf(`{"type":"message_end","message":{"role":"assistant","stopReason":"%s","provider":"one","model":"%s","content":"{\"winner\":\"A\",\"reason\":\"A is clearer\",\"code\":\"%s\"}","usage":{"cost":{"total":0.002}}}}`+"\n", reason, model, code)
 }

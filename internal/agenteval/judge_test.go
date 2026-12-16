@@ -56,6 +56,13 @@ func TestLastAssistantTextReadsPiJSONMode(t *testing.T) {
 
 	reply = lastAssistantReply([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401"}}`))
 	assert.Equal(t, "401", reply.providerErr)
+
+	for _, stop := range []string{"aborted", "error"} {
+		reply = lastAssistantReply([]byte(`{"type":"message_end","message":{"role":"assistant","content":"earlier"}}
+{"type":"message_end","message":{"role":"assistant","stopReason":"` + stop + `","content":"interrupted"}}`))
+		assert.Contains(t, reply.providerErr, stop)
+		assert.Empty(t, reply.text)
+	}
 }
 
 // The judge reads the widget too: without it, it took every reply that
