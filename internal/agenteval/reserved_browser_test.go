@@ -11,17 +11,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A correct total alone cannot tell us which counter was decremented.
-func TestBrowserReservedBirdSurvey(t *testing.T) {
-	br := testBrowser(t)
+func reservedWorkflow(t *testing.T, id string) Case {
+	t.Helper()
 	cases, err := reservedCases()
 	require.NoError(t, err)
-	i := slices.IndexFunc(cases, func(c Case) bool { return c.ID == "reserved-bird-survey" })
+	i := slices.IndexFunc(cases, func(c Case) bool { return c.ID == id })
 	require.NotEqual(t, -1, i)
 	c := cases[i]
 	for j := range c.Workflow {
 		require.NoError(t, c.Workflow[j].validate(&Player{}))
 	}
+	return c
+}
+
+// A correct total alone cannot tell us which counter was decremented.
+func TestBrowserReservedBirdSurvey(t *testing.T) {
+	br := testBrowser(t)
+	c := reservedWorkflow(t, "reserved-bird-survey")
 	const app = `<!doctype html><meta name="viewport" content="width=device-width"><body>
         <p id="counts"></p>
         <button onclick="change(1,1)">Add Skylark</button>
@@ -110,5 +116,85 @@ func TestBrowserRejectsBlankPromotionViews(t *testing.T) {
 		d.check(p)
 		require.Len(t, d.Reasons, 1)
 		require.Contains(t, d.Reasons[0], "empty render on "+shot.Name)
+	}
+}
+
+// A gallery card may be an illustration with no text or media elements.
+// Judge whether it paints anything even when the artwork is entirely CSS.
+func TestBrowserGalleryAllowsPaintedCSS(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const swatches = `<!doctype html><style>
+	body {display:flex;justify-content:space-around;align-items:center;height:100vh;margin:0}
+	div {width:88px;height:88px;border-radius:50%;background:#005c73}
+	div + div {background:#ef9852}
+	@media (prefers-color-scheme: dark) { body {background:#161a23} div {opacity:0} }
+	</style><div></div><div></div>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "widget.html"), []byte(swatches), 0600))
+	for _, vp := range widgetViewports {
+		errs := set{}
+		m, err := b.shoot(t.Context(), dir, "", "widget.html", vp, errs)
+		require.NoError(t, err)
+		require.Empty(t, errs)
+		require.Equal(t, vp.dark, m.shot.Blank, vp.name)
+	}
+}
+
+// The rhythm game specifically promises phone controls. Its desktop
+// implementation alone must never earn a pass for a broken mobile build.
+func TestBrowserReservedRhythmRequiresWorkingTaps(t *testing.T) {
+	b := testBrowser(t)
+	c := reservedWorkflow(t, "reserved-rhythm-copy")
+	const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+	<style>button {min-width:76px;min-height:56px;touch-action:manipulation}</style>
+	<button>Tap</button><button>Rest</button><button>Clap</button><button>Reset</button>
+	<p>Beats 0</p><p>Attempt</p><p>Feedback</p>
+	<script>
+	const [count,attempt,feedback] = document.querySelectorAll('p')
+	const notes = []
+	function play(e) {
+	  if (!e.isTrusted) return
+	  const pad = e.target.textContent
+	  if (pad === 'Reset') notes.length = 0
+	  else notes.push(pad)
+	  count.textContent = 'Beats ' + notes.length
+	  attempt.textContent = 'Attempt ' + notes.join(', ')
+	  feedback.textContent = 'Feedback ' + (notes.length !== 4 ? '' :
+	    notes.join(' ') === 'Tap Rest Tap Clap' ? 'In sync' : 'Try again')
+	}
+	for (const pad of document.querySelectorAll('button')) {
+	  if (!navigator.maxTouchPoints) pad.onclick = play
+	  else pad.ontouchend = play
+	}
+	</script>`
+	pads := map[string][]int{
+		c.Workflow[0].Goal: {1, 1, 2, 3},
+		c.Workflow[1].Goal: {4},
+		c.Workflow[2].Goal: {1, 2, 1, 3},
+	}
+	for _, broken := range []bool{true, false} {
+		app := html
+		if broken {
+			app = strings.Replace(app, "else pad.ontouchend = play", "", 1)
+		}
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(app), 0600))
+		player := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+			var batch plan
+			for _, id := range pads[in.Goal] {
+				batch.Actions = append(batch.Actions, action{Op: "click", ID: id})
+			}
+			return batch, 0, nil
+		})
+		w := b.play(t.Context(), c, dir, player)
+		require.Empty(t, w.Error)
+		require.Empty(t, w.Errors)
+		require.Equal(t, !broken, w.Passed, "%+v", w)
+		if broken {
+			require.Zero(t, w.Completed)
+		} else {
+			require.Len(t, w.Attempts, 9)
+			require.True(t, settledSuccess(w))
+		}
 	}
 }

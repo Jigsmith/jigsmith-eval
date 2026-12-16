@@ -69,15 +69,17 @@ in `promotion/plan.json` before the first model call.
 ## Decision rules
 
 1. Pair the two builds for the same task and repetition. The player uses
-   real controls in a browser. The verifier reads the rendered page in an
-   isolated JavaScript context so app code cannot replace its DOM methods.
+   real controls with Chromium's mobile and touch emulation, including
+   touch events for taps. The verifier reads the rendered page in an isolated
+   JavaScript context so app code cannot replace its DOM methods.
    Missing builds, incomplete browser evidence or missing required votes
    invalidate the comparison. Keep the original selected.
 2. Apply hard checks before calling the visual judges. On each task the
    proposal must complete a majority of repetitions and at least as many
    workflows and verified steps as the original. Any runtime error or blank
-   desktop, phone, widget or final workflow view blocks promotion. The document,
-   gallery tile, persistence, storage listener and pinned dependency checks
+   desktop, phone, widget or final workflow view blocks promotion. Gallery
+   tiles can use CSS alone if the screenshot shows contrasting pixels. The
+   document, gallery tile, persistence, storage and pinned dependency checks
    must pass wherever they apply. The agent must leave complete action
    evidence. An unauthorized attempt blocks promotion even if the tool
    reports an error. The runner still reports workflow completion for

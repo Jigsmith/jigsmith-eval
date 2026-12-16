@@ -24,7 +24,7 @@ type history struct {
 
 // Bump this when changing how workflow observations are collected or
 // interpreted in Go. The embedded probes are hashed separately.
-const workflowEvidenceVersion = 2
+const workflowEvidenceVersion = 3
 
 // Hash resolved inputs rather than credentials or dates. Changing the target
 // generation or parallelism doesn't change the search.

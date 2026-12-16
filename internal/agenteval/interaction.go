@@ -104,7 +104,7 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 func (b browserSession) open(origin string, seed *Seed) error {
 	ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
 	defer cancel()
-	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844)); err != nil {
+	if err := chromedp.Do(ctx, phone.emulate()); err != nil {
 		return err
 	}
 	if seed != nil && len(seed.state) > 0 {
@@ -150,7 +150,7 @@ func (b browserSession) settle(ctx context.Context, c Case, j *Journey) error {
 		}
 		// Preserve the failed action trace. An immediately blank result
 		// still needs the same independent veto as a delayed blank.
-		pixels, probe, err := captureExport[pageMeasure](ctx, b.url, pageProbe)
+		pixels, probe, err := capturePhone[pageMeasure](ctx, b.url, pageProbe)
 		if err != nil {
 			return err
 		}
@@ -183,11 +183,39 @@ func (b browserSession) capture(index int) (screen, string, error) {
 	return b.capturePaused(ctx, index, false)
 }
 
+// A page without a viewport meta tag may lay out at 980 CSS pixels and
+// zoom out to fit the phone. Use the visible area for pictures and gestures.
+func visualViewport(ctx context.Context) (*page.VisualViewport, error) {
+	metrics, err := chromedp.Call(ctx, page.GetLayoutMetrics, cdp.Empty{})
+	if err != nil {
+		return nil, err
+	}
+	v := metrics.CSSVisualViewport
+	if v == nil || v.Scale <= 0 {
+		return nil, errors.New("missing phone viewport")
+	}
+	return v, nil
+}
+
+// Match the opening phone's device pixel ratio. Scale only the screenshot
+// so the player's coordinate grid and stored evidence stay 390 by 844.
+func capturePhone[T any](ctx context.Context, url, expression string) ([]byte, T, error) {
+	v, err := visualViewport(ctx)
+	if err != nil {
+		var zero T
+		return nil, zero, err
+	}
+	return captureExport[T](ctx, url, expression, &page.Viewport{
+		X: v.PageX, Y: v.PageY, Width: v.ClientWidth, Height: v.ClientHeight, Scale: v.Scale / phone.scale,
+	})
+}
+
 func (b browserSession) capturePaused(ctx context.Context, index int, settled bool) (screen, string, error) {
-	png, view, err := captureExport[screen](ctx, b.url, controlsJS+"(null)")
+	png, view, err := capturePhone[screen](ctx, b.url, controlsJS+"(null)")
 	if err != nil {
 		return screen{}, "", fmt.Errorf("capture screen after action %d: %w", index, err)
 	}
+	view.Width, view.Height = phone.width, phone.height
 	if settled {
 		// Reject DOM text hidden behind a uniformly blank painted view.
 		painted, err := hasContrast(png)
@@ -230,29 +258,27 @@ func (b browserSession) act(a action, view screen) (string, error) {
 	if a.Op == "wait" {
 		return "", advance(ctx, 600)
 	}
-	if a.Op == "scroll" {
-		// Both deltas are mandatory for a wheel event. The generated
-		// DispatchMouseEventParams omits a zero horizontal delta.
-		wheel := cdp.Command[map[string]any, cdp.Empty]{Method: input.CommandDispatchMouseEvent}
-		_, err := chromedp.Call(ctx, wheel, map[string]any{
-			"type": chromedp.MouseWheel, "x": view.Width / 2, "y": view.Height / 2, "deltaX": 0, "deltaY": *a.Y,
-		})
-		return "", err
-	}
 	if a.Op == "press" {
 		return "", chromedp.Do(ctx, chromedp.KeyEvent(keyValue(a.Text)))
 	}
-	if a.Op == "drag" {
-		if !inside(view, *a.X, *a.Y) || !inside(view, *a.EndX, *a.EndY) {
-			return "Drag outside viewport", nil
-		}
-		return "", drag(ctx, a)
-	}
 	if a.ID == 0 {
+		v, err := visualViewport(ctx)
+		if err != nil {
+			return "", err
+		}
+		if a.Op == "scroll" {
+			return "", scrollPhone(ctx, *a.Y, v.Scale)
+		}
+		if a.Op == "drag" {
+			if !inside(view, *a.X, *a.Y) || !inside(view, *a.EndX, *a.EndY) {
+				return "Drag outside viewport", nil
+			}
+			return "", swipe(ctx, v.Scale, *a.X, *a.Y, *a.EndX, *a.EndY, input.DispatchTouchEventTypeTouchEnd)
+		}
 		if !inside(view, *a.X, *a.Y) {
 			return "Click outside viewport", nil
 		}
-		return "", chromedp.Do(ctx, chromedp.MouseClickXY(float64(*a.X), float64(*a.Y)))
+		return "", chromedp.Do(ctx, chromedp.TapXY(float64(*a.X)/v.Scale, float64(*a.Y)/v.Scale))
 	}
 	if a.ID > len(view.Controls) {
 		return "Unknown control", nil
@@ -268,7 +294,11 @@ func (b browserSession) act(a action, view screen) (string, error) {
 	if err != nil || t.Problem != "" || t.Handled {
 		return t.Problem, err
 	}
-	if err = chromedp.Do(ctx, chromedp.MouseClickXY(t.X, t.Y)); err != nil || a.Op == "click" {
+	v, err := visualViewport(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err = chromedp.Do(ctx, chromedp.TapXY(t.X-v.OffsetX, t.Y-v.OffsetY)); err != nil || a.Op == "click" {
 		return "", err
 	}
 	if err = chromedp.Do(ctx, chromedp.KeyEvent("a", chromedp.KeyModifiers(chromedp.ModifierCtrl))); err != nil {
@@ -281,22 +311,51 @@ func (b browserSession) act(a action, view screen) (string, error) {
 	return "", err
 }
 
-func drag(ctx context.Context, a action) error {
+func scrollPhone(ctx context.Context, delta int, scale float64) error {
+	// Tiny movements may start a tap rather than a scroll. Keep the
+	// wheel-equivalent input for those corrections, with no contact.
+	if delta > -16 && delta < 16 {
+		// The generated parameters omit the mandatory zero horizontal delta.
+		wheel := cdp.Command[map[string]any, cdp.Empty]{Method: input.CommandDispatchMouseEvent}
+		_, err := chromedp.Call(ctx, wheel, map[string]any{
+			"type": chromedp.MouseWheel, "x": float64(phone.width/2) / scale, "y": float64(phone.height/2) / scale,
+			"deltaX": 0, "deltaY": float64(delta) / scale,
+		})
+		return err
+	}
+	// Split long distances evenly so no finger starts or ends offscreen.
+	// Cancel each contact after its last move to suppress inertia and taps.
+	limit := phone.height * 3 / 4
+	for n := (max(delta, -delta) + limit - 1) / limit; n > 0; n-- {
+		step := delta / n
+		x, y := phone.width/2, (phone.height+step)/2
+		if err := swipe(ctx, scale, x, y, x, y-step, input.DispatchTouchEventTypeTouchCancel); err != nil {
+			return err
+		}
+		delta -= step
+	}
+	return nil
+}
+
+func swipe(ctx context.Context, scale float64, x, y, endX, endY int, finish input.DispatchTouchEventType) error {
 	for i := 0; i <= 10; i++ {
-		kind, buttons := chromedp.MouseMoved, int64(1)
+		kind := input.DispatchTouchEventTypeTouchMove
 		if i == 0 {
-			kind = chromedp.MousePressed
+			kind = input.DispatchTouchEventTypeTouchStart
 		}
-		if i == 10 {
-			kind, buttons = chromedp.MouseReleased, 0
-		}
-		_, err := chromedp.Call(ctx, input.DispatchMouseEvent, input.DispatchMouseEventParams{
-			Type: kind, Button: input.MouseButtonLeft, Buttons: buttons, ClickCount: 1,
-			X: float64(*a.X + (*a.EndX-*a.X)*i/10), Y: float64(*a.Y + (*a.EndY-*a.Y)*i/10),
+		_, err := chromedp.Call(ctx, input.DispatchTouchEvent, input.DispatchTouchEventParams{
+			Type: kind,
+			TouchPoints: []*input.TouchPoint{{
+				X: float64(x+(endX-x)*i/10) / scale,
+				Y: float64(y+(endY-y)*i/10) / scale,
+			}},
 		})
 		if err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err := chromedp.Call(ctx, input.DispatchTouchEvent, input.DispatchTouchEventParams{
+		Type: finish, TouchPoints: []*input.TouchPoint{},
+	})
+	return err
 }

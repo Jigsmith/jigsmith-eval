@@ -173,9 +173,9 @@ func TestBrowserIgnoresAppOpeningProbeOverrides(t *testing.T) {
 	Object.defineProperty(document.body, 'innerText', {get: () => 'Pretend this app has text'})
 	document.elementFromPoint = () => document.querySelector('div')
 	</script>`
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "widget.html"), []byte(html), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
 	errs := set{}
-	m, err := b.shoot(t.Context(), dir, "", "widget.html", widgetViewports[0], errs)
+	m, err := b.shoot(t.Context(), dir, "", "export.html", viewports[0], errs)
 	require.NoError(t, err)
 	require.Empty(t, errs)
 	require.True(t, m.shot.Blank, "no real text, images or canvas")
@@ -296,14 +296,16 @@ func TestBrowserFillsDateAndTime(t *testing.T) {
 func TestBrowserGesturesAndKeyboard(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
-	const html = `<!doctype html><style>body{height:1600px} #status{position:sticky;top:0}</style><body>
- <div id="status">Ready</div>
+	const html = `<!doctype html><meta name="viewport" content="width=device-width">
+ <style>body{height:1600px} #status{position:sticky;top:0} #pad{height:210px;touch-action:none}</style>
+ <body><div id="status">Ready</div><div id="pad"></div>
  <script>
  const panel=document.querySelector("#status")
  document.addEventListener("keydown",e=>{panel.innerText="Typed "+e.key})
  let start=-1
- document.addEventListener("mousedown",e=>{start=e.clientX})
- document.addEventListener("mouseup",e=>{panel.innerText=e.clientX-start>60?"Dragged":"Clicked"})
+ const pad=document.querySelector("#pad")
+ pad.addEventListener("pointerdown",e=>{if(e.isTrusted && e.pointerType==="touch") start=e.clientX})
+ pad.addEventListener("pointerup",e=>{if(start>=0 && e.isTrusted && e.pointerType==="touch") panel.innerText=e.clientX-start>60?"Dragged":"Clicked"})
  document.addEventListener("scroll",()=>{if(window.scrollY>50) panel.innerText="Scrolled"})
  </script>`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
@@ -696,7 +698,7 @@ func TestBrowserDiscardsEvidenceIfLocationChangesDuringProbe(t *testing.T) {
 	require.NoError(t, chromedp.Do(ctx, chromedp.Navigate(url)))
 	// Force navigation between the screenshot and the final location check
 	// without relying on the app being able to intercept the evaluator.
-	pixels, text, err := captureExport[string](ctx, url, `(history.replaceState({}, "", "/empty"), "wrong document")`)
+	pixels, text, err := captureExport[string](ctx, url, `(history.replaceState({}, "", "/empty"), "wrong document")`, nil)
 	require.ErrorIs(t, err, errLeftApp)
 	require.Nil(t, pixels)
 	require.Empty(t, text)

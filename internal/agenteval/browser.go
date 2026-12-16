@@ -63,10 +63,20 @@ type viewport struct {
 	widget        bool
 }
 
+func (vp viewport) emulate() chromedp.Action[chromedp.Void] {
+	opts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
+	if vp.mobile {
+		opts = append(opts, chromedp.EmulatePortrait, chromedp.EmulateMobile, chromedp.EmulateTouch)
+	}
+	return chromedp.EmulateViewport(int64(vp.width), int64(vp.height), opts...)
+}
+
+var phone = viewport{name: "phone-light", width: 390, height: 844, scale: 2, mobile: true}
+
 var viewports = []viewport{
 	{name: "desktop-light", width: 1280, height: 800, scale: 1},
 	{name: "desktop-dark", width: 1280, height: 800, scale: 1, dark: true},
-	{name: "phone-light", width: 390, height: 844, scale: 2, mobile: true},
+	phone,
 }
 
 // The card tile's size in Exhibit's docs/widgets.md.
@@ -231,10 +241,6 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	if vp.dark {
 		scheme = "dark"
 	}
-	opts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
-	if vp.mobile {
-		opts = append(opts, chromedp.EmulatePortrait, chromedp.EmulateMobile, chromedp.EmulateTouch)
-	}
 	url := server.URL + "/" + file
 
 	timed, cancelTimeout := context.WithTimeout(tab, 30*time.Second)
@@ -242,7 +248,7 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	var probe pageMeasure
 	var pixels []byte
 	err := chromedp.Do(timed,
-		chromedp.EmulateViewport(int64(vp.width), int64(vp.height), opts...),
+		vp.emulate(),
 		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 			_, err := cdp.Call(ctx, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
 				Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}},
@@ -253,7 +259,7 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		chromedp.Sleep(1500*time.Millisecond), // let startup scripts and fonts settle
 	)
 	if err == nil {
-		pixels, probe, err = captureExport[pageMeasure](timed, url, pageProbe)
+		pixels, probe, err = captureExport[pageMeasure](timed, url, pageProbe, nil)
 	}
 	if closeErr := drain(); err == nil {
 		err = closeErr
@@ -270,7 +276,9 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	if err != nil {
 		return measured{}, err
 	}
-	blank := !probe.Visible || !painted
+	// A gallery tile can be pure CSS artwork. App documents also need
+	// visible content such as text or a canvas behind their controls.
+	blank := !painted || (!vp.widget && !probe.Visible)
 	if blank {
 		if err := b.checkpoint.blank(vp.name); err != nil {
 			return measured{}, err
@@ -348,13 +356,13 @@ func evaluateIsolated[T any](ctx context.Context, url, expression string) (T, er
 
 // Paint the page before inspecting it. Keep the pixels and observation
 // together only if the same exported document survived both operations.
-func captureExport[T any](ctx context.Context, url, expression string) ([]byte, T, error) {
+func captureExport[T any](ctx context.Context, url, expression string, clip *page.Viewport) ([]byte, T, error) {
 	var zero T
 	before, err := mainFrame(ctx, url)
 	if err != nil {
 		return nil, zero, err
 	}
-	pixels, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+	shot, err := chromedp.Call(ctx, page.CaptureScreenshot, page.CaptureScreenshotParams{Clip: clip})
 	if err != nil {
 		return nil, zero, err
 	}
@@ -369,7 +377,7 @@ func captureExport[T any](ctx context.Context, url, expression string) ([]byte, 
 	if before.LoaderID != after.LoaderID {
 		return nil, zero, errLeftApp
 	}
-	return pixels, observation, nil
+	return shot.Data, observation, nil
 }
 
 func firstLine(s string) string {

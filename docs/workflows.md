@@ -130,18 +130,26 @@ Put the following in `cases/books.yaml`.
 
 ## What is measured
 
-The player starts in a fresh browser context at 390 × 844 CSS pixels after
-generation and follow-ups finish. A seeded case receives the supplied saved
-state once before the export opens. Normal reloads reuse the same origin and
-storage. Other runs get separate contexts. No player action accepts a CSS
-selector, script, URL, filesystem path or direct storage edit.
+Each workflow starts in a fresh browser context after generation and
+follow-ups finish. Chromium uses the same 390 × 844 portrait phone and 2×
+pixel density as the phone opening render. The player gets a 390 × 844
+screenshot. A seeded case receives the supplied saved state once before
+the export opens. Normal reloads reuse the same origin and storage. Other
+runs get separate contexts. No player action accepts a CSS selector, script,
+URL, filesystem path or direct storage edit.
 
-The player can click a numbered control or a screenshot position, fill,
+The player can tap a numbered control or a screenshot position, fill,
 select, press a key, scroll, drag or wait. Control actions check the current
-label, role, visibility and hit target. The browser receives mouse and
-keyboard events. Native select and picker fields use the visible form control's
-value and emit input and change events only for a changed selection.
-Pickers reject values outside the field's minimum, maximum and step.
+label, role, visibility and hit target. The `click` operation sends a touch
+tap, including when focusing a text field. Chromium dispatches compatible
+clicks for ordinary buttons. Drags and scrolls use touch gestures. Scrolls
+under 16 screenshot pixels use a wheel event to avoid an accidental tap.
+Keyboard input uses Chromium's keyboard events. The emulator cannot
+reproduce every device or mobile keyboard behavior.
+
+Native select and picker fields use the visible form control's value and
+emit input and change events only for a changed selection. Pickers reject
+values outside the field's minimum, maximum and step.
 Chromium accepts native dialogs automatically. The player cannot inspect the
 source or use the generator's tools.
 Chromium's virtual clock pauses during model calls so slow inference does
