@@ -17,15 +17,21 @@ import (
 // the builder, browser outputs and votes are substituted.
 func frozenStudy(t *testing.T) (*study, Options) {
 	t.Helper()
+	return frozenStudyWithRole(t, "test role")
+}
+
+func frozenStudyWithRole(t *testing.T, role string) (*study, Options) {
+	t.Helper()
 	s, opt, search := testSearch(t)
+	opt.info.Role = role
 	s.Variants[0] = Variant{Name: "baseline", Provider: "opencode-go", Model: "deepseek-v4.1-flash", Thinking: "low"}
 	opt.info.Digest = "test-adapter"
 	run := func(_ context.Context, round *Suite, o Options) (*Results, error) {
 		res := &Results{Cases: round.Cases}
 		for _, v := range round.Variants {
-			b, err := os.ReadFile(v.SystemPromptFile)
+			prompt, err := variantRolePrompt(round, v, o.info.Role)
 			require.NoError(t, err)
-			res.Variants = append(res.Variants, VariantRecord{Variant: v, SystemPrompt: string(b) + "\nSession rules."})
+			res.Variants = append(res.Variants, VariantRecord{Variant: v, SystemPrompt: prompt + "\n\nSession rules."})
 			score := 1.0
 			if v.Name == "control" {
 				score = 0.5
@@ -136,6 +142,33 @@ func TestOnlySuccessfulPromotionReplacesSelected(t *testing.T) {
 			require.ErrorContains(t, err, "fresh directory")
 		})
 	}
+}
+
+func TestPromotionKeepsAdapterRoleNewlines(t *testing.T) {
+	const base = "adapter role\n\n"
+	st, opt := frozenStudyWithRole(t, base)
+	read := func(path string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(st.search, path))
+		require.NoError(t, err)
+		return string(b)
+	}
+	challenger := read("challenger.md")
+	require.Equal(t, base+"\n", read("selected.md"))
+	require.Equal(t, base+"\n\n"+st.n.history.Validation.Ranked[0].suffix()+"\n", challenger)
+	require.Equal(t, "adapter role\n\nSession rules.", st.n.prompts[0])
+
+	d, err := st.execute(t.Context(), opt, false, runMatrix, testPanel(st, "proposed"))
+	require.NoError(t, err)
+	require.Equal(t, "promote", d.Outcome)
+	require.Equal(t, base+"\n", read("promotion/original.md"))
+	require.Equal(t, challenger, read("promotion/proposed.md"))
+	require.Equal(t, challenger, read("selected.md"))
+	require.NoError(t, os.Remove(filepath.Join(st.search, "selected.md")))
+	require.NoError(t, Promote(t.Context(), opt, Promotion{
+		SearchDir: st.search, Config: "../../evals/reserved/promotion.yaml", Resume: true,
+	}))
+	require.Equal(t, challenger, read("selected.md"))
 }
 
 func TestPromotionRejectsChangedEvidenceAndSettings(t *testing.T) {

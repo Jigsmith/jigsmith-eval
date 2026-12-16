@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// The adapter receives the file contents without terminal newlines.
+func fileRole(contents string) string { return strings.TrimRight(contents, "\n") }
+
 // variantRolePrompt is the role prompt override a variant asks for, or "" for
 // Exhibit's default.
 func variantRolePrompt(s *Suite, v Variant, defaultRole string) (string, error) {
@@ -24,7 +27,7 @@ func variantRolePrompt(s *Suite, v Variant, defaultRole string) (string, error) 
 		if err != nil {
 			return "", fmt.Errorf("variant %q: %w", v.Name, err)
 		}
-		role = strings.TrimRight(string(b), "\n")
+		role = fileRole(string(b))
 	}
 	if extra := v.SystemPromptAppend; extra != "" {
 		if path, ok := strings.CutPrefix(extra, "@"); ok {

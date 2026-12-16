@@ -81,13 +81,19 @@ func loadNomination(dir string) (*nomination, error) {
 		if err != nil {
 			return nil, err
 		}
-		n.original = strings.TrimRight(string(original), "\n")
+		// compare writes one extra newline. Any earlier newlines were part
+		// of the base when search appended the nominee's clauses.
+		base, ok := strings.CutSuffix(string(original), "\n")
+		if !ok || fileRole(base) == "" {
+			return nil, fmt.Errorf("invalid frozen control role")
+		}
+		n.original = base
 		n.proposed = g.Ranked[0].role(n.original)
 		child, err := os.ReadFile(filepath.Join(path, h.Nominee+".md"))
 		if err != nil {
 			return nil, err
 		}
-		if n.original == "" || string(child) != n.proposed+"\n" {
+		if string(child) != n.proposed+"\n" {
 			return nil, fmt.Errorf("frozen roles do not match the nominated addition")
 		}
 		for _, v := range result.Variants {
@@ -106,8 +112,8 @@ func loadNomination(dir string) (*nomination, error) {
 				n.prompts[1] = v.SystemPrompt
 			}
 		}
-		suffix, ok := strings.CutPrefix(n.prompts[0], n.original)
-		if !ok || n.prompts[1] != n.proposed+suffix {
+		suffix, ok := strings.CutPrefix(n.prompts[0], fileRole(n.original))
+		if !ok || n.prompts[1] != fileRole(n.proposed)+suffix {
 			return nil, fmt.Errorf("resolved system prompts differ from the frozen roles")
 		}
 	}
