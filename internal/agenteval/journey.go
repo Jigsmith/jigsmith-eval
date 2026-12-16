@@ -34,6 +34,7 @@ type attempt struct {
 	Problem   string `json:"problem,omitempty"`
 	Unchanged bool   `json:"unchanged,omitempty"`
 	Completed bool   `json:"completed,omitempty"`
+	Settled   bool   `json:"settled,omitempty"`
 	Shot      string `json:"shot"`
 	Text      string `json:"text,omitempty"`
 }
@@ -153,6 +154,31 @@ func (j *Journey) walk(ctx context.Context, app app, player navigator, c Case, d
 		}
 	}
 	return nil
+}
+
+// A transient match is provisional. Reuse the last real attempt's slot
+// for the settled screen and revoke just that step if it stopped matching.
+func (j *Journey) recheckFinal(step Step, view screen, err error) error {
+	last := &j.Attempts[len(j.Attempts)-1]
+	if err == nil {
+		last.Settled = true
+		last.Text = clip(view.Text, 1000)
+		switch {
+		case view.TextTruncated:
+			err = fmt.Errorf("step %d screen text truncated after settling", last.Step)
+		case strings.TrimSpace(view.Text) == "":
+			j.Failure = fmt.Sprintf("step %d reached a blank screen after settling", last.Step)
+		default:
+			if unmet := step.unmet(view.Text); len(unmet) > 0 {
+				j.Failure = fmt.Sprintf("step %d no longer matched after settling: %s", last.Step, strings.Join(unmet, ", "))
+			}
+		}
+	}
+	if err != nil || j.Failure != "" {
+		last.Completed = false
+		j.Completed--
+	}
+	return err
 }
 
 // Limit judge attachments while retaining complete, local evidence.

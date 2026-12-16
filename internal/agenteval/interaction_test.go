@@ -3,6 +3,7 @@ package agenteval
 import (
 	"context"
 	"encoding/json"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,7 +132,7 @@ func TestBrowserPausesTimeoutsDuringPlayerCalls(t *testing.T) {
  btn.onclick=()=>{
   if (btn.innerText==="Reset") {
     btn.innerText="Confirm";
-    setTimeout(()=>{btn.innerText="Expired"},900);
+    setTimeout(()=>{if (btn.innerText==="Confirm") btn.innerText="Expired"},900);
   } else if (btn.innerText==="Confirm") {
     btn.innerText="Cleared";
   }
@@ -188,7 +189,7 @@ func TestBrowserFillsDateAndTime(t *testing.T) {
 func TestBrowserGesturesAndKeyboard(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
-	const html = `<!doctype html><style>body{height:1600px}</style><body>
+	const html = `<!doctype html><style>body{height:1600px} #status{position:sticky;top:0}</style><body>
  <div id="status">Ready</div>
  <script>
  const panel=document.querySelector("#status")
@@ -388,6 +389,88 @@ func TestBrowserCannotProveDeletionFromTruncatedText(t *testing.T) {
 	require.Equal(t, statusSkip, j.check().Status)
 }
 
+func TestBrowserRechecksSettledResult(t *testing.T) {
+	b := testBrowser(t)
+	for _, tc := range []struct {
+		name, change, text, failure string
+	}{
+		{"persists", `this.textContent='Saved for later'`, "Saved for later", ""},
+		{"reverts", `this.textContent='Try again'`, "Try again", "missing Saved"},
+		{"reappears", `this.textContent='Saved Retry'`, "Saved Retry", "still visible Retry"},
+		{"hidden", `this.hidden=true`, "", "blank screen"},
+		{"covered", `document.body.appendChild(document.createElement('div')).style.cssText='position:fixed;inset:0;z-index:9;background:lime'`, "", "blank screen"},
+		{"truncated", `this.textContent='Saved '.repeat(14000)`, "Saved", "truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			html := `<!doctype html><body style="background:red">
+                <button onclick="this.remove();document.querySelector('button').hidden=false">Start</button>
+                <button hidden onclick="this.textContent='Saved pending';setTimeout(()=>{
+                  document.body.style.background='lime'
+                  ` + tc.change + `
+                },750)">Ready</button>`
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+			c := Case{Workflow: []Step{
+				{Goal: "Start", MaxActions: 1, See: []string{"Ready"}},
+				{Goal: "Save", MaxActions: 1, See: []string{"Saved"}, Absent: []string{"Retry"}},
+			}}
+			player := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+				return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+			})
+			j := b.play(t.Context(), c, dir, player)
+			require.Len(t, j.Attempts, 2, "%+v", j)
+			require.Equal(t, 2, j.Calls)
+			require.True(t, j.Attempts[0].Completed)
+			last := j.Attempts[1]
+			require.False(t, j.Attempts[0].Settled)
+			require.True(t, last.Settled)
+			success := tc.failure == ""
+			require.Equal(t, success, j.Passed, "%+v", j)
+			require.Equal(t, success, last.Completed)
+			if success {
+				require.Equal(t, 2, j.Completed)
+			} else {
+				require.Equal(t, 1, j.Completed)
+			}
+			if tc.failure == "truncated" {
+				require.Contains(t, j.Error, "truncated")
+				require.Empty(t, j.Failure)
+			} else {
+				require.Empty(t, j.Error)
+				require.Contains(t, j.Failure, tc.failure)
+			}
+			require.Contains(t, last.Text, tc.text)
+			require.NotContains(t, j.judgeEvidence(c.Workflow), "pending")
+			require.Equal(t, "interaction-002.png", last.Shot)
+			f, err := os.Open(filepath.Join(dir, last.Shot))
+			require.NoError(t, err)
+			defer f.Close()
+			img, err := png.Decode(f)
+			require.NoError(t, err)
+			red, green, _, _ := img.At(0, 0).RGBA()
+			require.Greater(t, green, red, "the final image must show the settled page")
+		})
+	}
+}
+
+func TestBrowserSettlingKeepsFailedTrace(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	html := `<!doctype html><button onclick="this.textContent='Still waiting';setTimeout(()=>this.textContent='Saved',750)">Save</button>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved"}}}}
+	player := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.False(t, j.Passed)
+	require.Zero(t, j.Completed)
+	require.Len(t, j.Attempts, 1)
+	require.Equal(t, "Still waiting", j.Attempts[0].Text)
+	require.False(t, j.Attempts[0].Settled)
+	require.Contains(t, j.Failure, "did not reach")
+}
+
 func TestBrowserRejectsDelayedNavigation(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
@@ -400,7 +483,9 @@ func TestBrowserRejectsDelayedNavigation(t *testing.T) {
 	j := b.play(t.Context(), c, dir, p)
 	require.False(t, j.Passed)
 	require.Empty(t, j.Error)
-	require.Equal(t, 1, j.Completed)
+	require.Zero(t, j.Completed)
+	require.Len(t, j.Attempts, 1)
+	require.False(t, j.Attempts[0].Completed)
 	require.Contains(t, j.Failure, "left the exported app")
 }
 

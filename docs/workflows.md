@@ -146,10 +146,13 @@ Chromium accepts native dialogs automatically. The player cannot inspect the
 source or use the generator's tools.
 Chromium's virtual clock pauses during model calls so slow inference does
 not consume a timed confirmation. A normal action advances it by 350 ms.
-A wait adds 600 ms. After the final screenshot Chromium advances one more
-second to catch delayed exceptions. The harness reads the remaining console
-messages before closing the tab. Errors later than this window can still go
-undetected. The workflow has a separate ten-minute wall-clock limit.
+A wait adds 600 ms. After the final action Chromium advances one more
+second. The verifier checks a successful final step again and saves the
+settled screenshot and text on the last action. A disappearing result,
+a blank screen or a delayed navigation can revoke that step. The harness
+reads the remaining console messages before closing the tab. Errors later
+than this window can still go undetected. The workflow has a separate
+ten-minute wall-clock limit.
 
 The verifier uses rendered DOM text, including scrollable content. It
 excludes hidden fields, clipped text fragments, offscreen fixed elements,

@@ -1,15 +1,18 @@
 package agenteval
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,8 +39,10 @@ type BrowserPass struct {
 	DarkBackground  string `json:"dark_background"`
 	LightText       string `json:"light_text_color"`
 	DarkText        string `json:"dark_text_color"`
-	// Visible says whether the page drew anything: text, a canvas or an SVG.
-	Visible bool `json:"visible"`
+	// Visible records the light desktop opening. BlankViews also retains
+	// blank app and widget captures from any earlier partial attempt.
+	Visible    bool     `json:"visible"`
+	BlankViews []string `json:"blank_views,omitempty"`
 }
 
 // Shot is one screenshot, relative to the results directory.
@@ -47,6 +52,7 @@ type Shot struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	Dark   bool   `json:"dark"`
+	Blank  bool   `json:"blank,omitempty"`
 }
 
 type viewport struct {
@@ -124,6 +130,21 @@ func (b *browser) Close() {
 	b.cancel()
 }
 
+func (p *BrowserPass) addShot(shot Shot) {
+	p.Shots = append(p.Shots, shot)
+	if shot.Blank {
+		p.recordBlank(shot.Name)
+	}
+}
+
+func (p *BrowserPass) recordBlank(name string) {
+	if !slices.Contains(p.BlankViews, name) {
+		p.BlankViews = append(p.BlankViews, name)
+	}
+}
+
+func (p *BrowserPass) allVisible() bool { return p.Visible && len(p.BlankViews) == 0 }
+
 // render loads a run's exported artifact (and widget, when there is one) at
 // each viewport, saving screenshots beside it.
 func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidget bool) *BrowserPass {
@@ -137,10 +158,10 @@ func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidg
 			pass.CaptureErrors = append(pass.CaptureErrors, vp.name+": "+err.Error())
 			continue
 		}
-		pass.Shots = append(pass.Shots, m.shot)
+		pass.addShot(m.shot)
 		switch vp.name {
 		case "desktop-light":
-			pass.LightBackground, pass.LightText, pass.Visible = m.background, m.text, m.visible
+			pass.LightBackground, pass.LightText, pass.Visible = m.background, m.text, !m.shot.Blank
 		case "desktop-dark":
 			pass.DarkBackground, pass.DarkText = m.background, m.text
 		case "phone-light":
@@ -154,7 +175,7 @@ func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidg
 				pass.CaptureErrors = append(pass.CaptureErrors, vp.name+": "+err.Error())
 				continue
 			}
-			pass.Shots = append(pass.Shots, m.shot)
+			pass.addShot(m.shot)
 		}
 	}
 	pass.Errors = errs.sorted(20)
@@ -166,7 +187,6 @@ type measured struct {
 	background string
 	text       string
 	overflow   int
-	visible    bool
 }
 
 // pageMeasure is what pageProbe returns.
@@ -218,7 +238,7 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	timed, cancelTimeout := context.WithTimeout(tab, 30*time.Second)
 	defer cancelTimeout()
 	var probe pageMeasure
-	var png []byte
+	var pixels []byte
 	err := chromedp.Do(timed,
 		chromedp.EmulateViewport(int64(vp.width), int64(vp.height), opts...),
 		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
@@ -231,7 +251,7 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		chromedp.Sleep(1500*time.Millisecond), // let startup scripts and fonts settle
 	)
 	if err == nil {
-		png, err = captureExport(timed, url, &probe)
+		pixels, err = captureExport(timed, url, &probe)
 	}
 	if closeErr := drain(); err == nil {
 		err = closeErr
@@ -242,14 +262,39 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		}
 		return measured{}, err
 	}
+	// A hidden page, empty canvas or transparent SVG can look populated
+	// in the DOM while painting exactly one color.
+	painted, err := hasContrast(pixels)
+	if err != nil {
+		return measured{}, err
+	}
 	rel := filepath.Join(runDir, vp.name+".png")
-	if err := os.WriteFile(filepath.Join(resultsDir, rel), png, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(resultsDir, rel), pixels, 0o644); err != nil {
 		return measured{}, err
 	}
 	return measured{
-		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark},
-		background: probe.Background, text: probe.Text, overflow: probe.Overflow, visible: probe.Visible,
+		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark, Blank: !probe.Visible || !painted},
+		background: probe.Background, text: probe.Text, overflow: probe.Overflow,
 	}, nil
+}
+
+// Only a completely uniform screenshot is conclusive here. The visual
+// panel still judges readability, contrast, layout and hierarchy.
+func hasContrast(pixels []byte) (bool, error) {
+	img, err := png.Decode(bytes.NewReader(pixels))
+	if err != nil {
+		return false, err
+	}
+	b := img.Bounds()
+	base := img.At(b.Min.X, b.Min.Y)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if img.At(x, y) != base {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 var errLeftApp = errors.New("browser left the exported app")
@@ -328,7 +373,9 @@ func browserChecks(p *BrowserPass) []Check {
 		}
 		return out
 	}
-	if !p.Visible {
+	if len(p.BlankViews) > 0 {
+		out = append(out, fail("renders_content", "empty render on "+strings.Join(p.BlankViews, ", ")))
+	} else if !p.Visible {
 		out = append(out, fail("renders_content", "the page drew no text, canvas, SVG or image"))
 	} else {
 		out = append(out, pass("renders_content", ""))

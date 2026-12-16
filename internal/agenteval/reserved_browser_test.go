@@ -72,3 +72,43 @@ func TestBrowserReservedBirdSurvey(t *testing.T) {
 		}
 	}
 }
+
+// The desktop and the interactive phone workflow can work while another
+// required view is empty. A transparent canvas also counts as blank.
+func TestBrowserRejectsBlankPromotionViews(t *testing.T) {
+	br := testBrowser(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(`<!doctype html>
+	<meta name="viewport" content="width=device-width">
+	<p>Working desktop</p>
+	<script>
+	  if (matchMedia('(prefers-color-scheme: dark)').matches) document.body.innerHTML = '';
+	  if (innerWidth < 500) document.body.innerHTML = '<canvas></canvas>';
+	</script>`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "widget.html"), []byte(`<!doctype html>
+	<p>Working gallery tile</p>
+	<script>if(matchMedia('(prefers-color-scheme: dark)').matches) document.body.innerHTML=''</script>`), 0600))
+	pass := br.render(t.Context(), dir, ".", true)
+	require.Empty(t, pass.CaptureErrors)
+	require.True(t, pass.Visible)
+	require.False(t, pass.allVisible())
+	require.ElementsMatch(t, []string{"phone-light", "desktop-dark", "widget-dark"}, pass.BlankViews)
+	require.Len(t, pass.Shots, 5)
+	require.Equal(t, statusFail, checkByName(t, browserChecks(pass), "renders_content").Status)
+	_, pairs, _, _ := sample(t)
+	for _, shot := range pass.Shots {
+		if !shot.Blank {
+			require.Contains(t, []string{"desktop-light", "widget-light"}, shot.Name)
+			continue
+		}
+		// Check that each single view, by itself, is a hard veto.
+		p := pairs[0]
+		p.proposed.Browser = &BrowserPass{Visible: true}
+		p.proposed.Browser.addShot(shot)
+		require.False(t, completed(p.proposed))
+		var d decision
+		d.check(p)
+		require.Len(t, d.Reasons, 1)
+		require.Contains(t, d.Reasons[0], "empty render on "+shot.Name)
+	}
+}

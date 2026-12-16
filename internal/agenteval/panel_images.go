@@ -100,6 +100,9 @@ func panelPaths(r *Run, steps int, after bool) ([]string, error) {
 				return nil, errors.New("incomplete workflow evidence for visual comparison")
 			}
 			last := j.Attempts[len(j.Attempts)-1]
+			if !last.Settled {
+				return nil, errors.New("missing settled final workflow evidence")
+			}
 			if !last.Completed || last.Step != steps || last.Shot != fmt.Sprintf("interaction-%03d.png", len(j.Attempts)) {
 				return nil, errors.New("missing final workflow screenshot")
 			}

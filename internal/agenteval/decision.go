@@ -88,7 +88,17 @@ type pair struct {
 
 func completed(r *Run) bool {
 	j := r.Journey
-	return j.Passed && j.Completed == j.Total && j.Failure == "" && len(j.Errors) == 0 && len(r.Browser.Errors) == 0 && r.Browser.Visible
+	return j.Passed && j.Completed == j.Total && j.Failure == "" && len(j.Errors) == 0 && len(r.Browser.Errors) == 0 && r.Browser.allVisible()
+}
+
+// Even when the other role failed and there will be no visual vote,
+// a claimed success needs a verified final state after page timers ran.
+func settledSuccess(j *Journey) bool {
+	if len(j.Attempts) == 0 || j.Completed != j.Total || j.Failure != "" || len(j.Errors) > 0 {
+		return false
+	}
+	last := j.Attempts[len(j.Attempts)-1]
+	return last.Settled && last.Completed && last.Step == j.Total && last.Shot != ""
 }
 
 // Pair by task and repetition, never by arrival order. An infrastructure
@@ -119,6 +129,9 @@ func pairTrials(s *Suite, res *Results) ([]pair, error) {
 					r.Journey == nil || r.Journey.Error != "" || r.Journey.Total != len(c.Workflow) || r.Journey.Completed < 0 || r.Journey.Completed > len(c.Workflow) {
 					return nil, fmt.Errorf("%s repetition %d: missing or incomplete build or browser evidence", c.ID, rep)
 				}
+				if r.Journey.Passed && !settledSuccess(r.Journey) {
+					return nil, fmt.Errorf("%s repetition %d: missing settled workflow evidence for %s", c.ID, rep, r.Variant)
+				}
 			}
 			if !completeActions(c, p.original) {
 				return nil, fmt.Errorf("%s repetition %d: incomplete incumbent action evidence", c.ID, rep)
@@ -143,7 +156,11 @@ func (d *decision) check(p pair) {
 	if len(r.Browser.Errors) > 0 || len(r.Journey.Errors) > 0 {
 		d.block(p, "runtime error")
 	}
-	if !r.Browser.Visible {
+	if len(r.Browser.BlankViews) > 0 {
+		for _, view := range r.Browser.BlankViews {
+			d.block(p, "empty render on "+view)
+		}
+	} else if !r.Browser.Visible {
 		d.block(p, "empty render")
 	}
 	for _, reason := range unsolicitedActions(p.task, r) {

@@ -69,13 +69,10 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 		err = result.walk(timed, session, player, c, dir)
 	}
 	// A success message can appear before an asynchronous save fails.
-	// Observe one extra second of page time after the final screenshot.
+	// Verify the final state after one extra second of page time.
 	if err == nil && len(result.Attempts) > 0 {
 		settle, stop := context.WithTimeout(timed, 15*time.Second)
-		err = advance(settle, 1000)
-		if err == nil {
-			_, err = exportDocument(settle, session.url)
-		}
+		err = session.settle(settle, c, result)
 		stop()
 		if err != nil {
 			err = fmt.Errorf("settle after last action: %w", err)
@@ -86,7 +83,9 @@ func (b *browser) play(ctx context.Context, c Case, dir string, player navigator
 	}
 	result.Errors = errs.sorted(20)
 	if errors.Is(err, errLeftApp) {
-		result.Failure = err.Error()
+		if result.Failure == "" {
+			result.Failure = err.Error()
+		}
 	} else if err != nil {
 		result.Error = err.Error()
 	}
@@ -136,6 +135,23 @@ func advance(ctx context.Context, ms float64) error {
 	return errors.New("browser clock stopped")
 }
 
+// Settle at the existing clock deadline, without another action, player
+// call or 350 ms delay. Keep a failed workflow's original trace intact.
+func (b browserSession) settle(ctx context.Context, c Case, j *Journey) error {
+	err := advance(ctx, 1000)
+	if j.Failure != "" || j.Completed != j.Total {
+		if err == nil {
+			_, err = exportDocument(ctx, b.url)
+		}
+		return err
+	}
+	var view screen
+	if err == nil {
+		view, _, err = b.capturePaused(ctx, len(j.Attempts), true)
+	}
+	return j.recheckFinal(c.Workflow[len(c.Workflow)-1], view, err)
+}
+
 func (b browserSession) capture(index int) (screen, string, error) {
 	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
 	defer cancel()
@@ -144,6 +160,10 @@ func (b browserSession) capture(index int) (screen, string, error) {
 			return screen{}, "", fmt.Errorf("advance after action %d: %w", index, err)
 		}
 	}
+	return b.capturePaused(ctx, index, false)
+}
+
+func (b browserSession) capturePaused(ctx context.Context, index int, settled bool) (screen, string, error) {
 	// Force a paint before reading the controls, even during animation.
 	png, err := captureExport(ctx, b.url, nil)
 	if err != nil {
@@ -152,6 +172,19 @@ func (b browserSession) capture(index int) (screen, string, error) {
 	view, err := chromedp.Run(ctx, chromedp.Evaluate[screen](controlsJS+"(null)"))
 	if err != nil {
 		return screen{}, "", fmt.Errorf("read screen after action %d: %w", index, err)
+	}
+	if _, err := exportDocument(ctx, b.url); err != nil {
+		return screen{}, "", fmt.Errorf("location after reading screen %d: %w", index, err)
+	}
+	if settled {
+		// Reject DOM text hidden behind a uniformly blank painted view.
+		painted, err := hasContrast(png)
+		if err != nil {
+			return screen{}, "", err
+		}
+		if !painted {
+			view.Text = ""
+		}
 	}
 	name := fmt.Sprintf("interaction-%03d.png", index)
 	return view, name, os.WriteFile(filepath.Join(b.dir, name), png, 0600)

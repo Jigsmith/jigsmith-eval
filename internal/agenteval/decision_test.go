@@ -25,6 +25,9 @@ func trialMatrix(s *Suite) *Results {
 						ActionEvents: map[string]int{"exhibit_artifact_saved": 1, "exhibit_widget_saved": 1, "agent_settled": count},
 					},
 				}
+				for i := range c.Workflow {
+					r.Journey.Attempts = append(r.Journey.Attempts, attempt{Step: i + 1, Completed: true, Settled: i+1 == len(c.Workflow), Shot: fmt.Sprintf("interaction-%03d.png", i+1)})
+				}
 				r.Checks = []Check{pass("document_basics", ""), pass("widget", ""), skip("storage_contract", ""), skip("pinned_dependencies", ""), r.Journey.check()}
 				if c.Expect.Persistence != nil {
 					r.Checks = append(r.Checks, pass("persistence", ""))
@@ -147,6 +150,7 @@ func TestIncompleteSamplesCannotWin(t *testing.T) {
 		func(res *Results) { res.Runs[1] = res.Runs[0] },
 		func(res *Results) { res.Runs[7].Repetition = 4 },
 		func(res *Results) { res.Runs[0].SourceSize = 0 },
+		func(res *Results) { res.Runs[0].Journey.Passed = false; res.Runs[1].Journey.Attempts = nil },
 		func(res *Results) { res.Runs[0].Journey.Error = "provider unavailable" },
 		func(res *Results) { res.Runs[0].Browser.CaptureErrors = []string{"timeout"} },
 	} {

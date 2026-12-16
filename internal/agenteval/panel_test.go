@@ -62,7 +62,7 @@ func panelRuns(t *testing.T) (string, Case, *Run, *Run) {
 	c := Case{ID: "secret-case", Prompt: "Make a clock", Followups: []string{"Add seconds"}, Requirements: []string{"hidden-check"}, Workflow: []Step{{Goal: "hidden-goal"}}}
 	run := func(variant string, value byte) *Run {
 		r := &Run{Variant: variant, Case: c.ID, Dir: "runs/" + variant, Repetition: 1, Reply: "hidden-reply", Browser: &BrowserPass{}}
-		r.Journey = &Journey{Passed: true, Completed: 1, Total: 1, Attempts: []attempt{{Step: 1, Completed: true, Shot: "interaction-001.png", Text: "hidden-trace"}}}
+		r.Journey = &Journey{Passed: true, Completed: 1, Total: 1, Attempts: []attempt{{Step: 1, Completed: true, Settled: true, Shot: "interaction-001.png", Text: "hidden-trace"}}}
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, r.Dir), 0700))
 		for i, name := range []string{"desktop-light", "phone-light", "interaction-001"} {
 			file := r.Dir + "/" + name + ".png"
@@ -94,6 +94,10 @@ func TestPanelRejectsMissingCorruptAndMismatchedEvidence(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 4, "don't compare different workflow states")
 	b.Journey.Passed = true
+	b.Journey.Attempts[0].Settled = false
+	_, _, err = panelImages(dir, tmp, c, a, b, "A")
+	require.ErrorContains(t, err, "missing settled final workflow evidence")
+	b.Journey.Attempts[0].Settled = true
 	b.Journey.Attempts[0].Shot = "../escaped.png"
 	check()
 	b.Journey.Attempts[0].Shot = "interaction-001.png"
