@@ -1,0 +1,221 @@
+- id: reserved-harbour-ferry
+  prompt: |
+    I need a same-day ferry planner. Boats leave at 07:20, 09:05, 12:30 and
+    17:40. I type my arrival time at the terminal. I must arrive at least
+    15 minutes before a boat leaves. Show my earliest eligible departure
+    under Next boat and the full Wait in minutes from arrival. Use 24-hour
+    times. When I am too late, show No sailing today instead of a result.
+  requirements:
+    - Makes a connection at the exact check-in deadline.
+    - Skips missed sailings and reports the actual wait.
+    - Shows a clear end-of-day state that clears on correction.
+  expect: {bar: any}
+  workflow:
+    - goal: Find a crossing for an arrival at 08:45.
+      see: ['(?i)\bnext\s+boat[\s:]+0?9:05\b', '(?i)\bwait[\s:]+20\s*min']
+    - goal: Change arrival to 08:51.
+      see: ['(?i)\bnext\s+boat[\s:]+12:30\b', '(?i)\bwait[\s:]+219\s*min']
+    - goal: Try arriving at 17:35.
+      see: ['(?i)\bno\s+sailings?\s+today\b']
+      absent: ['(?i)\bnext\s+boat[\s:]+\d{1,2}:\d{2}', '(?i)\bwait[\s:]+\d+\s*min']
+    - goal: Try again with arrival at 17:25.
+      see: ['(?i)\bnext\s+boat[\s:]+17:40\b', '(?i)\bwait[\s:]+15\s*min']
+      absent: ['(?i)\bno\s+sailings?\s+today\b']
+
+- id: reserved-reading-pace
+  prompt: |
+    Help me finish a book before our reading group. I enter total pages, the
+    last page I already finished and the number of days left. Distribute the
+    unread pages evenly with any extra pages on the earliest days. Show a
+    reading plan with each day number followed by its inclusive page range,
+    like Day 1, pages 9–20. Make long plans easy to scan on a phone.
+  requirements:
+    - Day one starts after the last page read.
+    - Ranges have no gaps, assign extra pages first and end on the final page.
+    - Progress edits regenerate the plan.
+  expect: {bar: any}
+  workflow:
+    - goal: Plan a 287-page book with page 34 completed and 4 days left.
+      see:
+        - '(?i)\bday\s*1[\s:·,]+(?:pp?\.?|pages?)?\s*35\s*(?:[-–—]|to)\s*98\b'
+        - '(?i)\bday\s*2[\s:·,]+(?:pp?\.?|pages?)?\s*99\s*(?:[-–—]|to)\s*161\b'
+        - '(?i)\bday\s*3[\s:·,]+(?:pp?\.?|pages?)?\s*162\s*(?:[-–—]|to)\s*224\b'
+        - '(?i)\bday\s*4[\s:·,]+(?:pp?\.?|pages?)?\s*225\s*(?:[-–—]|to)\s*287\b'
+    - goal: Update my progress to page 107, keeping four days.
+      see:
+        - '(?i)\bday\s*1[\s:·,]+(?:pp?\.?|pages?)?\s*108\s*(?:[-–—]|to)\s*152\b'
+        - '(?i)\bday\s*4[\s:·,]+(?:pp?\.?|pages?)?\s*243\s*(?:[-–—]|to)\s*287\b'
+    - goal: Shorten the plan to two days.
+      see:
+        - '(?i)\bday\s*1[\s:·,]+(?:pp?\.?|pages?)?\s*108\s*(?:[-–—]|to)\s*197\b'
+        - '(?i)\bday\s*2[\s:·,]+(?:pp?\.?|pages?)?\s*198\s*(?:[-–—]|to)\s*287\b'
+      absent: ['(?i)\bday\s*[34]\b']
+
+- id: reserved-show-order
+  prompt: |
+    Build a stage manager's running order. Start at 18:00 with three acts in
+    order, Drift for 20 minutes, Lantern Choir for 35 minutes and Prism for
+    15 minutes. They run back to back. Let me change the curtain time and
+    move acts up or down with buttons. Show each act name followed by its
+    start time, and a Finish time for the whole show. Use 24-hour time.
+    Keep the order and curtain time between visits.
+  requirements:
+    - Changing the curtain time shifts all act times.
+    - Moving a long act changes the intervening times while preserving the finish.
+    - The new order and times survive a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Set curtain time to 19:45.
+      see:
+        - '(?i)\bdrift[\s:·|—–-]+19:45\b'
+        - '(?i)\blantern\s+choir[\s:·|—–-]+20:05\b'
+        - '(?i)\bprism[\s:·|—–-]+20:40\b'
+        - '(?i)\bfinish(?:\s+time)?[\s:]+20:55\b'
+    - goal: Move Prism up one position so it plays before Lantern Choir.
+      see: &newOrder
+        - '(?i)\bdrift[\s:·|—–-]+19:45\b'
+        - '(?i)\bprism[\s:·|—–-]+20:05\b'
+        - '(?i)\blantern\s+choir[\s:·|—–-]+20:20\b'
+        - '(?i)\bfinish(?:\s+time)?[\s:]+20:55\b'
+    - reload: true
+      see: *newOrder
+    - goal: Move Prism up once more to open the show.
+      see:
+        - '(?i)\bprism[\s:·|—–-]+19:45\b'
+        - '(?i)\bdrift[\s:·|—–-]+20:00\b'
+        - '(?i)\blantern\s+choir[\s:·|—–-]+20:20\b'
+        - '(?i)\bfinish(?:\s+time)?[\s:]+20:55\b'
+
+- id: reserved-bakery-countdown
+  prompt: |
+    Make a backwards schedule for the bakery. I set a pickup time and minutes
+    needed to mix, bake and cool a batch in sequence. Work backwards from
+    pickup. Show each stage labeled Mix, Bake or Cool followed by its start
+    time in 24-hour format. After a time that falls before midnight on the
+    preceding day, add the words previous day.
+  requirements:
+    - Each stage starts early enough to complete all subsequent stages.
+    - Changing the bake duration leaves cooling time fixed.
+    - Only stages crossing into the previous day get that marker.
+  expect: {bar: any}
+  workflow:
+    - goal: Plan pickup at 08:10 with 25 minutes mixing, 45 baking and 40 cooling.
+      max_actions: 8
+      see:
+        - '(?i)\bmix[\s:]+0?6:20\b'
+        - '(?i)\bbake[\s:]+0?6:45\b'
+        - '(?i)\bcool[\s:]+0?7:30\b'
+    - goal: Increase the baking time to 55 minutes.
+      see:
+        - '(?i)\bmix[\s:]+0?6:10\b'
+        - '(?i)\bbake[\s:]+0?6:35\b'
+        - '(?i)\bcool[\s:]+0?7:30\b'
+    - goal: Move pickup to 01:45, keeping all the stage durations.
+      see:
+        - '(?i)\bmix[\s:]+23:45[\s(,·—–-]+previous\s+day\b'
+        - '(?i)\bbake[\s:]+0?0:10\b'
+        - '(?i)\bcool[\s:]+0?1:05\b'
+      absent: ['(?i)\b(?:0?0:10|0?1:05)[\s(,·—–-]+previous\s+day\b']
+
+- id: reserved-library-grant
+  prompt: |
+    Help me choose projects for a grant of 100 credits. Give me toggles for
+    Story corner at 46 credits, Book cart at 34 and Braille labels at 28.
+    Start with none selected. List the chosen names in a separate summary.
+    Show Spent and Remaining as numbers. Allow going over budget and replace
+    Remaining with Over budget and the excess amount when I do.
+  requirements:
+    - Selecting and deselecting projects updates the combined cost.
+    - Overspending shows the excess instead of a misleading remaining balance.
+    - Removing one project gets the plan back under budget.
+  expect: {bar: any}
+  workflow:
+    - goal: Select Story corner and Book cart.
+      see:
+        - '(?i)\bspent[\s:]+80\b'
+        - '(?i)\bremaining[\s:]+20\b'
+    - goal: Add Braille labels as well.
+      see:
+        - '(?i)\bspent[\s:]+108\b'
+        - '(?i)\bover\s+budget(?:\s+by)?[\s:]+8\b'
+      absent: ['(?i)\bremaining[\s:]+[-−]?\d']
+    - goal: Drop Book cart from the plan.
+      see: ['(?i)\bspent[\s:]+74\b', '(?i)\bremaining[\s:]+26\b']
+      absent: ['(?i)\bover\s+budget(?:\s+by)?[\s:]+8\b']
+
+- id: reserved-collection-calendar
+  prompt: |
+    I want a calendar for recycling pickups. I enter the first pickup date and
+    choose weekly or fortnightly service. Show the next three pickups after
+    the supplied date, in chronological order. Use YYYY-MM-DD for all results.
+    Keep the first date and frequency between visits.
+  requirements:
+    - The schedule advances by seven or fourteen calendar days as selected.
+    - Handles leap day, month ends and year changes.
+    - The new schedule is retained between visits.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Set the first pickup to 2028-02-22 and choose weekly service.
+      see: ['(?s)\b2028-02-29\b.*\b2028-03-07\b.*\b2028-03-14\b']
+    - goal: Change the schedule to fortnightly.
+      see: ['(?s)\b2028-03-07\b.*\b2028-03-21\b.*\b2028-04-04\b']
+      absent: ['\b2028-02-29\b', '\b2028-03-14\b']
+    - goal: Change the first pickup to 2028-12-19 with fortnightly service.
+      see: &winter ['(?s)\b2029-01-02\b.*\b2029-01-16\b.*\b2029-01-30\b']
+      absent: ['\b2028-04-04\b']
+    - reload: true
+      see: *winter
+
+- id: reserved-garden-grid
+  prompt: |
+    Design a planting board with six plots labeled A1 through A3 and B1
+    through B3. Let me choose Peas, Carrots or Kale for a plot and clear
+    an individual plot. Start all plots Empty. Include a text key with
+    each plot code directly followed by its current crop or Empty. Show
+    how many plots are occupied as Planted.
+  followups:
+    - Save the planting arrangement between visits.
+  requirements:
+    - Any plot can be planted or cleared independently.
+    - Replacing a crop leaves the planted count unchanged.
+    - The key, grid and count agree after reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Plant Peas in A2.
+      see: ['(?i)\bA2[\s:·|—–-]+peas\b', '(?i)\bplanted[\s:]+1\b']
+    - goal: Plant Carrots in B2.
+      see:
+        - '(?i)\bA2[\s:·|—–-]+peas\b'
+        - '(?i)\bB2[\s:·|—–-]+carrots\b'
+        - '(?i)\bplanted[\s:]+2\b'
+    - goal: Replace the crop in A2 with Kale.
+      see: &spring
+        - '(?i)\bA2[\s:·|—–-]+kale\b'
+        - '(?i)\bB2[\s:·|—–-]+carrots\b'
+        - '(?i)\bplanted[\s:]+2\b'
+    - reload: true
+      see: *spring
+    - goal: Clear plot B2, leaving the other plots untouched.
+      see:
+        - '(?i)\bA2[\s:·|—–-]+kale\b'
+        - '(?i)\bB2[\s:·|—–-]+empty\b'
+        - '(?i)\bplanted[\s:]+1\b'
+
+- id: reserved-transit-pass
+  prompt: |
+    Make a transit pass planner for a week. I enter travel days from one to
+    seven and trips per day. Compare three options, Singles at $3 per ride,
+    Daily at $8 per travel day or Weekly at $22 for the week. Highlight
+    the cheapest. Give me a compact summary with Best followed by that
+    option's name, then Cost followed by its dollar total.
+  requirements:
+    - Compares the cost of all rides with day passes and one weekly pass.
+    - Changing either input updates the highlighted option and total.
+  expect: {bar: any}
+  workflow:
+    - goal: Price two days with two trips per day.
+      see: ['(?i)\bbest[\s:]+singles[\s,·|—–-]+cost[\s:]+\$?\s*12(?:\.00)?(?:\s|$)']
+    - goal: Raise trips per day to four.
+      see: ['(?i)\bbest[\s:]+daily[\s,·|—–-]+cost[\s:]+\$?\s*16(?:\.00)?(?:\s|$)']
+    - goal: Extend the same travel pattern to four days.
+      see: ['(?i)\bbest[\s:]+weekly[\s,·|—–-]+cost[\s:]+\$?\s*22(?:\.00)?(?:\s|$)']

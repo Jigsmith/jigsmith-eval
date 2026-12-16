@@ -66,6 +66,12 @@ type Process struct {
 	// after a successful save of the same thing, which the role prompt asks
 	// the agent not to do.
 	RereadsAfterSave int `json:"rereads_after_save"`
+
+	// ToolCalls counts attempts, including nested calls from codemode.
+	// ActionEvents counts Exhibit notifications such as committed saves
+	// and agent_settled. Malformed or unpaired calls invalidate the trace.
+	ActionEvents      map[string]int `json:"action_events,omitempty"`
+	IncompleteActions bool           `json:"incomplete_actions,omitempty"`
 }
 
 // Check is one deterministic pass/fail judgement about an artifact.

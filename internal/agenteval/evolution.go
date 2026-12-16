@@ -75,6 +75,9 @@ func (search Evolution) split(s *Suite) (Suite, Suite, error) {
 }
 
 func evolve(ctx context.Context, s *Suite, opt Options, search Evolution, run evaluateSuite) error {
+	if err := rejectReserved(s.Cases); err != nil {
+		return err
+	}
 	if len(s.Variants) != 1 {
 		return fmt.Errorf("choose exactly one -base variant")
 	}
@@ -208,15 +211,15 @@ func (e experiment) evolve(ctx context.Context, state *history, search Evolution
 			return err
 		}
 		state.Validation = &validation
-		state.Recommendation = "control"
+		state.Nominee, state.Recommendation = "control", "control"
 		if improved(ranked, len(train.Cases)*opt.Repetitions) && improved(validation.Ranked, len(held.Cases)*opt.Repetitions) {
-			state.Recommendation = best.ID
+			state.Nominee = best.ID
 		}
 		if err := state.save(opt.OutDir); err != nil {
 			return err
 		}
 	}
-	_, _ = fmt.Fprintf(opt.Log, "recommendation: %s (see %s)\n", state.Recommendation, filepath.Join(opt.OutDir, "evolution.md"))
+	_, _ = fmt.Fprintf(opt.Log, "search nominee: %s, selected: %s (see %s)\n", state.Nominee, state.Recommendation, filepath.Join(opt.OutDir, "evolution.md"))
 	return state.export(opt.OutDir, e.role)
 }
 

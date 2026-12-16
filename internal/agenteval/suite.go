@@ -254,6 +254,10 @@ func loadYAML(path string, out any) error {
 	if err != nil {
 		return err
 	}
+	return decodeYAML(path, raw, out)
+}
+
+func decodeYAML(path string, raw []byte, out any) error {
 	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
 	dec.KnownFields(true) // a misspelled key is a mistake, not a default
 	if err := dec.Decode(out); err != nil {

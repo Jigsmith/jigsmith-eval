@@ -1,0 +1,248 @@
+package agenteval
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Exercise the real evolution checkpoint and the hand-off to promote. Only
+// the builder, browser outputs and votes are substituted.
+func frozenStudy(t *testing.T) (*study, Options) {
+	t.Helper()
+	s, opt, search := testSearch(t)
+	s.Variants[0] = Variant{Name: "baseline", Provider: "opencode-go", Model: "deepseek-v4.1-flash", Thinking: "low"}
+	opt.info.Digest = "test-adapter"
+	run := func(_ context.Context, round *Suite, o Options) (*Results, error) {
+		res := &Results{Cases: round.Cases}
+		for _, v := range round.Variants {
+			b, err := os.ReadFile(v.SystemPromptFile)
+			require.NoError(t, err)
+			res.Variants = append(res.Variants, VariantRecord{Variant: v, SystemPrompt: string(b) + "\nSession rules."})
+			score := 1.0
+			if v.Name == "control" {
+				score = 0.5
+			}
+			for _, c := range round.Cases {
+				for rep := 1; rep <= o.Repetitions; rep++ {
+					res.Runs = append(res.Runs, &Run{Case: c.ID, Variant: v.Name, Repetition: rep, SourceSize: 100, Checks: []Check{pass("test", "")}, Consistency: &Consistency{Score: score}})
+				}
+			}
+		}
+		return res, writeJSON(filepath.Join(o.OutDir, "results.json"), res)
+	}
+	require.NoError(t, evolve(t.Context(), s, opt, search, run))
+	p := Promotion{SearchDir: opt.OutDir, Config: "../../evals/reserved/promotion.yaml"}
+	st, err := p.plan(3)
+	require.NoError(t, err)
+	opt.OutDir = filepath.Join(st.search, "promotion")
+	opt.Repetitions = 3
+	opt.Log = io.Discard
+	return st, opt
+}
+
+type fixedJudge struct {
+	cfg    VisualJudge
+	winner string
+}
+
+func (j fixedJudge) Compare(context.Context, Case, string, *Run, *Run) (Vote, error) {
+	if j.winner == "" {
+		return Vote{}, errors.New("judge offline")
+	}
+	return Vote{Family: j.cfg.Family, Provider: j.cfg.Provider, Model: j.cfg.Model, Winner: j.winner, Reason: "The labels fit", Calls: 1, CostUSD: 0.01}, nil
+}
+
+func testPanel(st *study, winner string) []visualJudge {
+	var panel []visualJudge
+	for _, j := range st.judges {
+		panel = append(panel, fixedJudge{j, winner})
+	}
+	return panel
+}
+
+func runMatrix(_ context.Context, s *Suite, _ Options) (*Results, error) { return trialMatrix(s), nil }
+
+func TestOnlySuccessfulPromotionReplacesSelected(t *testing.T) {
+	for _, tc := range []struct {
+		vote string
+		harm bool
+		want string
+	}{
+		{"proposed", false, "promote"}, {"tie", false, "inconclusive"}, {"proposed", true, "blocked"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			st, opt := frozenStudy(t)
+			selected := filepath.Join(st.search, "selected.md")
+			data, err := os.ReadFile(selected)
+			require.NoError(t, err)
+			require.Equal(t, st.n.original+"\n", string(data))
+			run := func(_ context.Context, s *Suite, o Options) (*Results, error) {
+				require.Equal(t, 3, o.Repetitions)
+				require.Equal(t, 32, len(s.Cases))
+				require.Equal(t, st.n.prompts, o.promotion.prompts)
+				require.Equal(t, "original", s.Variants[0].Name)
+				require.Equal(t, "proposed", s.Variants[1].Name)
+				for i, v := range s.Variants {
+					role, err := variantRolePrompt(s, v, "")
+					require.NoError(t, err)
+					require.Equal(t, []string{st.n.original, st.n.proposed}[i], role)
+				}
+				res := trialMatrix(s)
+				if tc.harm {
+					res.Runs[1].Process.ToolCalls["set_home_widget"] = 1
+				}
+				return res, nil
+			}
+			d, err := st.execute(t.Context(), opt, false, run, testPanel(st, tc.vote))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, d.Outcome)
+			require.InDelta(t, 1.92, d.Cost, 0.000001)
+			require.FileExists(t, filepath.Join(opt.OutDir, "decision.md"))
+			var saved decision
+			require.NoError(t, readJSON(filepath.Join(opt.OutDir, "decision.json"), &saved))
+			require.Equal(t, d, &saved)
+			expected, id := st.n.original, "control"
+			if tc.want == "promote" {
+				expected, id = st.n.proposed, st.n.history.Nominee
+			}
+			require.Equal(t, id, loadHistory(t, st.search).Recommendation)
+			data, err = os.ReadFile(selected)
+			require.NoError(t, err)
+			require.Equal(t, expected+"\n", string(data))
+			_, err = st.execute(t.Context(), opt, true, run, testPanel(st, "proposed"))
+			require.ErrorContains(t, err, "already finalized")
+			_, err = st.execute(t.Context(), opt, false, run, testPanel(st, "proposed"))
+			require.ErrorContains(t, err, "fresh directory")
+		})
+	}
+}
+
+func TestPromotionRejectsChangedEvidenceAndSettings(t *testing.T) {
+	st, opt := frozenStudy(t)
+	p := Promotion{SearchDir: st.search, Config: "../../evals/reserved/promotion.yaml", DryRun: true}
+	var log bytes.Buffer
+	opt.Log = &log
+	require.NoError(t, Promote(t.Context(), opt, p))
+	require.Contains(t, log.String(), "192 builds")
+	require.NoDirExists(t, opt.OutDir)
+	_, err := p.plan(2)
+	require.ErrorContains(t, err, "at least")
+	_, err = st.execute(t.Context(), opt, false, runMatrix, testPanel(st, ""))
+	require.ErrorContains(t, err, "judge offline")
+	require.NoFileExists(t, filepath.Join(opt.OutDir, "decision.json"))
+	require.Equal(t, "control", loadHistory(t, st.search).Recommendation)
+	different, err := p.plan(4)
+	require.NoError(t, err)
+	_, err = different.execute(t.Context(), opt, true, runMatrix, testPanel(st, "proposed"))
+	require.ErrorContains(t, err, "inputs differ")
+	same, err := p.plan(3)
+	require.NoError(t, err)
+	_, err = same.execute(t.Context(), opt, true, runMatrix, testPanel(st, "proposed"))
+	require.NoError(t, err)
+	h := loadHistory(t, st.search)
+	dir := filepath.Join(st.search, h.Validation.Directory)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, h.Nominee+".md"), []byte("different role"), 0600))
+	_, err = p.plan(3)
+	require.ErrorContains(t, err, "frozen roles")
+}
+
+func TestTrainingCannotReadReservedCases(t *testing.T) {
+	s, opt, search := testSearch(t)
+	cases, err := reservedCases()
+	require.NoError(t, err)
+	var followup string
+	for _, c := range cases {
+		if len(c.Followups) > 0 {
+			followup = c.Followups[0]
+			break
+		}
+	}
+	require.NotEmpty(t, followup)
+	for _, c := range []Case{
+		{ID: "exposed", Prompt: followup},
+		{ID: cases[0].ID, Prompt: "Different request"},
+		{ID: "copied", Prompt: " \n" + strings.ToUpper(cases[0].Prompt)},
+		{ID: "copied", Prompt: "Benign", Followups: []string{cases[1].Prompt}},
+	} {
+		s.Cases[0] = c
+		_, err := RunSuite(t.Context(), s, opt)
+		require.ErrorContains(t, err, "reserved for promotion")
+		search.TrainOnly = true
+		require.ErrorContains(t, Evolve(t.Context(), s, opt, search), "reserved for promotion")
+		require.NoFileExists(t, filepath.Join(opt.OutDir, "evolution.json"))
+	}
+}
+
+func TestPromotionReusesCompletedFailures(t *testing.T) {
+	dir := t.TempDir()
+	c := Case{ID: "task"}
+	r := &Run{Dir: "r", Variant: "original", Case: c.ID, Repetition: 1}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, r.Dir), 0700))
+	for _, name := range []string{"artifact.html", "export.html", "events.jsonl"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, r.Dir, name), []byte("original bytes"), 0600))
+	}
+	require.NoError(t, saveBuild(filepath.Join(dir, r.Dir), r))
+	saved := *r
+	saved.Journey = &Journey{Failure: "could not edit"}
+	require.NoError(t, writeJSON(filepath.Join(dir, r.Dir, "run.json"), saved))
+	e := evaluators{}
+	done, err := e.resumeTrial(t.Context(), c, dir, r)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Equal(t, &saved, r)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, r.Dir, "export.html"), []byte("edited"), 0600))
+	_, err = e.resumeTrial(t.Context(), c, dir, r)
+	require.ErrorContains(t, err, "changed build")
+	r.Variant = "proposed"
+	_, err = e.resumeTrial(t.Context(), c, dir, r)
+	require.ErrorContains(t, err, "wrong checkpoint")
+}
+
+type recordedJudge Vote
+
+func (j recordedJudge) Compare(context.Context, Case, string, *Run, *Run) (Vote, error) {
+	return Vote(j), nil
+}
+
+func TestInterruptedPanelReusesTheSameVoteAndScreenshots(t *testing.T) {
+	dir, c, a, b := panelRuns(t)
+	a.Browser.Visible, b.Browser.Visible = true, true
+	opt := Options{OutDir: dir, Log: io.Discard}
+	st := &study{judges: []VisualJudge{
+		{Family: "gpt", Provider: "one", Model: "gpt-4.1"},
+		{Family: "claude", Provider: "two", Model: "claude-sonnet-4-5"},
+	}}
+	pairs := []pair{{c, a, b}}
+	judge := func(i int, side string) recordedJudge {
+		_, evidence, err := panelImages(dir, "", c, a, b, side)
+		require.NoError(t, err)
+		cfg := st.judges[i]
+		return recordedJudge{Family: cfg.Family, Provider: cfg.Provider, Model: cfg.Model, OriginalSide: side, Choice: "A",
+			Winner: voteWinner("A", side), Reason: "Clearer on mobile", Evidence: evidence, Calls: 1}
+	}
+	first, second := judge(0, "A"), judge(1, "B")
+	_, err := st.collect(t.Context(), opt, pairs, []visualJudge{first, fixedJudge{}})
+	require.ErrorContains(t, err, "judge offline")
+
+	// Only the second judge comes back online. The first vote must survive.
+	got, err := st.collect(t.Context(), opt, pairs, []visualJudge{fixedJudge{}, second})
+	require.NoError(t, err)
+	require.Equal(t, [][]Vote{{Vote(first), Vote(second)}}, got)
+	got, err = st.collect(t.Context(), opt, pairs, testPanel(st, ""))
+	require.NoError(t, err)
+	require.Equal(t, [][]Vote{{Vote(first), Vote(second)}}, got)
+
+	replacement, err := os.ReadFile(filepath.Join(dir, a.Dir, "phone-light.png"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, b.Dir, "phone-light.png"), replacement, 0600))
+	_, err = st.collect(t.Context(), opt, pairs, testPanel(st, "proposed"))
+	require.ErrorContains(t, err, "visual evidence changed")
+}

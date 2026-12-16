@@ -1,0 +1,13 @@
+# These are Pi model identifiers. Each judge needs image input.
+# Set OPENCODE_API_KEY, OPENAI_API_KEY and ANTHROPIC_API_KEY outside this file.
+player:
+  provider: opencode-go
+  model: deepseek-v4.1-flash
+  thinking: low
+judges:
+  - family: gpt
+    provider: openai
+    model: gpt-4.1
+  - family: claude
+    provider: anthropic
+    model: claude-sonnet-4-5

@@ -40,14 +40,22 @@ type Options struct {
 	Log io.Writer
 
 	// Tests can supply offline substitutes for the model calls.
-	judge  judge
-	player navigator
+	judge     judge
+	player    navigator
+	promotion *promotionRun
 }
 
 // RunSuite executes every (variant, case, repetition) of the suite and writes the
 // results. Setup and storage errors fail the suite. A conversation failure
 // is recorded in its Run so other conversations can continue.
 func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
+	if err := rejectReserved(s.Cases); err != nil {
+		return nil, err
+	}
+	return runSuite(ctx, s, opt)
+}
+
+func runSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	if opt.Env == nil {
 		opt.Env = os.Getenv
 	}
@@ -94,7 +102,14 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	}
 	defer func() { _ = serverLog.Close() }()
 	workDir := filepath.Join(outDir, ".work")
-	if err := os.Mkdir(workDir, 0700); err != nil {
+	if opt.promotion != nil {
+		// A killed comparison may leave its private server directories.
+		// Resume from the recorded files without opening those databases.
+		workDir, err = os.MkdirTemp(outDir, ".work-")
+	} else {
+		err = os.Mkdir(workDir, 0700)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if !opt.KeepWork {
@@ -113,12 +128,15 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 			h.close()
 		}
 	}()
-	for _, v := range s.Variants {
+	for i, v := range s.Variants {
 		h, err := newHarness(ctx, opt, workDir, serverLog, s, v)
 		if err != nil {
 			return nil, err
 		}
 		harnesses[v.Name] = h
+		if opt.promotion != nil && h.systemPrompt != opt.promotion.prompts[i] {
+			return nil, fmt.Errorf("adapter changed the frozen %s system prompt", v.Name)
+		}
 		res.Variants = append(res.Variants, VariantRecord{Variant: v, SystemPrompt: h.systemPrompt})
 	}
 
@@ -155,7 +173,7 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 		}
 	}
 
-	grading := evaluators{br, player, j, s}
+	grading := evaluators{br, player, j, s, opt.promotion}
 	type job struct {
 		v   Variant
 		c   Case
@@ -164,8 +182,13 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	var jobs []job
 	// Interleave variants so a run stopped early still compares them evenly.
 	for rep := 1; rep <= reps; rep++ {
-		for _, c := range s.Cases {
-			for _, v := range s.Variants {
+		for i, c := range s.Cases {
+			variants := s.Variants
+			if opt.promotion != nil && (i+rep)%2 == 0 {
+				// Balance which role starts first over the reserved tasks.
+				variants = []Variant{s.Variants[1], s.Variants[0]}
+			}
+			for _, v := range variants {
 				jobs = append(jobs, job{v, c, rep})
 			}
 		}
@@ -220,10 +243,11 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 }
 
 type evaluators struct {
-	br     *browser
-	player navigator
-	judge  judge
-	suite  *Suite
+	br        *browser
+	player    navigator
+	judge     judge
+	suite     *Suite
+	promotion *promotionRun
 }
 
 // runOne runs and scores one conversation, writing its files as it goes.
@@ -234,9 +258,15 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return r, err
 	}
+	if e.promotion != nil && e.promotion.resume {
+		done, err := e.resumeTrial(ctx, c, outDir, r)
+		if done || err != nil {
+			return r, err
+		}
+	}
 	defer func() {
-		if writeErr == nil {
-			writeErr = writeJSON(filepath.Join(dir, "run.json"), r)
+		if writeErr == nil && (e.promotion == nil || ctx.Err() == nil) {
+			writeErr = atomicJSON(filepath.Join(dir, "run.json"), r)
 		}
 	}()
 
@@ -261,6 +291,11 @@ func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, out
 
 	r.Checks = runChecks(c, conv)
 	r.Consistency = measureConsistency(parseDocument(conv.Source))
+	if e.promotion != nil && r.Error == "" {
+		if err := saveBuild(dir, r); err != nil {
+			return r, err
+		}
+	}
 	e.assess(ctx, c, outDir, r)
 	return r, nil
 }

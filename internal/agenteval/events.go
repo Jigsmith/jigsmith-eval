@@ -7,7 +7,8 @@ import (
 
 // eventTracker folds a session's Pi event stream into Process metrics.
 type eventTracker struct {
-	p *Process
+	p     *Process
+	calls map[string]observedCall
 	// lastSaved is "artifact" or "widget" when the most recent completed tool
 	// call saved that thing, so an immediate read of it can be counted.
 	lastSaved     string
@@ -15,7 +16,18 @@ type eventTracker struct {
 	providerError string
 }
 
-func newEventTracker(p *Process) *eventTracker { return &eventTracker{p: p} }
+type observedCall struct {
+	name string
+	done bool
+}
+
+func newEventTracker(p *Process) *eventTracker {
+	if p.ToolCalls == nil {
+		p.ToolCalls = make(map[string]int)
+	}
+	p.ActionEvents = make(map[string]int)
+	return &eventTracker{p: p, calls: make(map[string]observedCall)}
+}
 
 // observedEvent is the little of an event the harness acts on.
 type observedEvent struct {
@@ -37,22 +49,48 @@ var readTools = map[string]string{"get_artifact": "artifact", "get_widget": "wid
 func (t *eventTracker) observe(raw []byte) observedEvent {
 	var ev struct {
 		observedEvent
-		ToolName string          `json:"toolName"`
-		IsError  bool            `json:"isError"`
-		Message  json.RawMessage `json:"message"`
+		ToolName   string          `json:"toolName"`
+		ToolCallID string          `json:"toolCallId"`
+		IsError    bool            `json:"isError"`
+		Message    json.RawMessage `json:"message"`
+		Result     json.RawMessage `json:"result"`
 	}
-	if json.Unmarshal(raw, &ev) != nil {
+	if json.Unmarshal(raw, &ev) != nil || ev.Type == "" {
+		t.p.IncompleteActions = true
 		return observedEvent{}
 	}
+	if strings.HasPrefix(ev.Type, "exhibit_") || ev.Type == "agent_settled" {
+		t.p.ActionEvents[ev.Type]++
+	}
 	switch ev.Type {
+	case "agent_settled":
+		for _, call := range t.calls {
+			if !call.done {
+				t.p.IncompleteActions = true
+			}
+		}
+		clear(t.calls)
 	case "turn_end":
 		t.p.Turns++
 	case "tool_execution_start":
+		if _, seen := t.calls[ev.ToolCallID]; seen || ev.ToolCallID == "" || ev.ToolName == "" {
+			t.p.IncompleteActions = true
+		}
+		t.calls[ev.ToolCallID] = observedCall{name: ev.ToolName}
 		t.p.ToolCalls[ev.ToolName]++
 		if kind, ok := readTools[ev.ToolName]; ok && kind == t.lastSaved {
 			t.p.RereadsAfterSave++
 		}
 	case "tool_execution_end":
+		call, ok := t.calls[ev.ToolCallID]
+		if !ok || call.name != ev.ToolName || call.done {
+			t.p.IncompleteActions = true
+		}
+		call.done = true
+		t.calls[ev.ToolCallID] = call
+		if ev.ToolName == "codemode" {
+			t.checkNestedCalls(ev.Result)
+		}
 		if ev.IsError {
 			t.p.ToolErrors++
 			t.lastSaved = ""
@@ -63,6 +101,30 @@ func (t *eventTracker) observe(raw []byte) observedEvent {
 		t.observeMessage(ev.Message)
 	}
 	return ev.observedEvent
+}
+
+// Pi emits ordinary start/end events for tools invoked from codemode and
+// lists them again in its result. Verify that list without double counting.
+func (t *eventTracker) checkNestedCalls(raw json.RawMessage) {
+	var result struct {
+		Details struct {
+			Calls []struct{ ID, Name, Status string } `json:"calls"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(raw, &result) != nil || result.Details.Calls == nil {
+		t.p.IncompleteActions = true
+		return
+	}
+	for _, nested := range result.Details.Calls {
+		call, seen := t.calls[nested.ID]
+		// Pi can cancel a queued call before it starts.
+		if !seen && nested.Status == "cancelled" {
+			continue
+		}
+		if !seen || !call.done || call.name != nested.Name {
+			t.p.IncompleteActions = true
+		}
+	}
 }
 
 func (t *eventTracker) observeMessage(raw json.RawMessage) {

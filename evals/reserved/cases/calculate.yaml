@@ -1,0 +1,181 @@
+- id: reserved-paint-order
+  prompt: |
+    Make a paint order calculator for my phone. I'll enter the wall area in square metres,
+    number of coats and coverage per can in square metres. Show Cans to buy as a whole
+    number rounded up and Spare as the remaining coverage in m². Recalculate as I edit.
+  requirements:
+    - The can count covers every coat, including an exact fit.
+    - Spare shows the unused coverage of the purchased cans.
+  expect: {bar: any}
+  workflow:
+    - goal: Estimate 37 square metres of wall with 2 coats and 12 square metres per can.
+      see:
+        - '(?i)\bcans(?:\s+to\s+buy)?[\s:=]+7(?:\s|$)'
+        - '(?i)\bspare(?:\s+coverage)?[\s:=]+10(?:\.0+)?\s*m[²2]'
+    - goal: Change the wall area to 42 square metres.
+      see:
+        - '(?i)\bcans(?:\s+to\s+buy)?[\s:=]+7(?:\s|$)'
+        - '(?i)\bspare(?:\s+coverage)?[\s:=]+0(?:\.0+)?\s*m[²2]'
+    - goal: Increase to 3 coats.
+      see:
+        - '(?i)\bcans(?:\s+to\s+buy)?[\s:=]+11(?:\s|$)'
+        - '(?i)\bspare(?:\s+coverage)?[\s:=]+6(?:\.0+)?\s*m[²2]'
+
+- id: reserved-museum-tickets
+  prompt: |
+    Build a museum ticket calculator. Adults cost $17 and children cost $9. Give groups
+    of five or more people 20% off the entire order. Let me change both counts. Show
+    Total due and Savings in dollars and cents, including zero savings on small orders.
+  requirements:
+    - Exactly five visitors qualify for the group rate.
+    - Changing either count updates the amount due and discount together.
+  expect: {bar: any}
+  workflow:
+    - goal: Price tickets for 2 adults and 1 child.
+      see:
+        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*43\.00(?:\s|$)'
+        - '(?i)\bsavings[\s:=]+\$?\s*0\.00(?:\s|$)'
+    - goal: Keep the two adults and change to 3 children.
+      see:
+        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*48\.80(?:\s|$)'
+        - '(?i)\bsavings[\s:=]+\$?\s*12\.20(?:\s|$)'
+    - goal: Drop to one adult and keep the three children.
+      see:
+        - '(?i)\btotal(?:\s+due)?[\s:=]+\$?\s*44\.00(?:\s|$)'
+        - '(?i)\bsavings[\s:=]+\$?\s*0\.00(?:\s|$)'
+
+- id: reserved-audio-capacity
+  prompt: |
+    I record interviews. Make a storage calculator with minutes per interview,
+    bitrate in kilobits per second and free space in MB. Use decimal units and
+    ignore overhead. Show Size per interview to two decimals in MB and how
+    many entire interviews fit, labeled Capacity.
+  requirements:
+    - Converts minutes to seconds and bits to bytes.
+    - Only counts whole recordings that fit.
+  expect: {bar: any}
+  workflow:
+    - goal: Allow 250 MB for six-minute interviews recorded at 192 kbps.
+      see:
+        - '(?i)\bsize(?:\s+per\s+interview)?[\s:=]+8\.64\s*MB\b'
+        - '(?i)\bcapacity[\s:=]+28(?:\s|$)'
+    - goal: Increase the bitrate to 256 kbps.
+      see:
+        - '(?i)\bsize(?:\s+per\s+interview)?[\s:=]+11\.52\s*MB\b'
+        - '(?i)\bcapacity[\s:=]+21(?:\s|$)'
+    - goal: Keep that bitrate and shorten the interviews to four minutes.
+      see:
+        - '(?i)\bsize(?:\s+per\s+interview)?[\s:=]+7\.68\s*MB\b'
+        - '(?i)\bcapacity[\s:=]+32(?:\s|$)'
+
+- id: reserved-fraction-helper
+  prompt: |
+    Make a fraction helper for positive whole numbers. Let me type numerator and
+    denominator separately. Show the reduced fraction with a slash and the decimal
+    rounded to three places. If I enter zero below the line, explain on the page
+    that the denominator must be positive and hide both results until I fix it.
+  requirements:
+    - Reduces fractions and handles numerators larger than denominators.
+    - Invalid input clears stale answers and can be corrected without restarting.
+  expect: {bar: any}
+  workflow:
+    - goal: Enter 42 as numerator and 56 as denominator.
+      see: ['(?:^|[\s:=])3\s*[/⁄]\s*4(?:\s|$)', '(?:^|[\s:=])0\.750(?:\s|$)']
+    - goal: Replace the denominator with 0 and try to calculate.
+      see: ['(?i)\bdenominator\b[^.!?]{0,55}(?:positive|zero|\b0\b)']
+      absent: ['\b3\s*[/⁄]\s*4\b', '\b0\.750\b', '(?i)\b(?:NaN|Infinity)\b']
+    - goal: Correct the denominator to 30, keeping the numerator at 42.
+      see: ['(?:^|[\s:=])7\s*[/⁄]\s*5(?:\s|$)', '(?:^|[\s:=])1\.400(?:\s|$)']
+      absent: ['\b0\.750\b']
+
+- id: reserved-note-slug
+  prompt: |
+    Build a link preview for my notebook. Type a title to see the resulting path
+    under /notes/ as plain text. Use lowercase ASCII letters and digits. Replace
+    runs of punctuation or spaces with a single separator and trim the ends.
+    Start with hyphens and let me switch to underscores. Show Length for the
+    slug only, excluding /notes/. Keep long paths readable on my phone.
+  requirements:
+    - The path handles punctuation, case and digits.
+    - Switching separators updates the current title and subsequent previews.
+    - Length excludes the folder prefix.
+  expect: {bar: any}
+  workflow:
+    - goal: Enter the title "Brass... And Paper! 2026?" without quotation marks.
+      see: ['/notes/brass-and-paper-2026(?:\s|$)', '(?i)\blength[\s:=]+20(?:\s|$)']
+    - goal: Switch the separator to underscore.
+      see: ['/notes/brass_and_paper_2026(?:\s|$)', '(?i)\blength[\s:=]+20(?:\s|$)']
+      absent: ['/notes/brass-and-paper-2026']
+    - goal: Replace the title with "~~Midnight / Bloom 27!!" without quotation marks.
+      see: ['/notes/midnight_bloom_27(?:\s|$)', '(?i)\blength[\s:=]+17(?:\s|$)']
+      absent: ['/notes/brass_and_paper_2026']
+
+- id: reserved-print-colours
+  prompt: |
+    I need a colour proof tool. Let me type red, green and blue as integers from
+    0 to 255. Display two swatches with their six-digit hex codes as text. Label
+    them Original and Inverse, with the code directly after the label. Invert
+    each channel by subtracting it from 255.
+  requirements:
+    - Displays both swatches and their hex values, including leading zeroes.
+    - Changing the channels updates both colours.
+  expect: {bar: any}
+  workflow:
+    - goal: Set red to 28, green to 179 and blue to 245.
+      see: ['(?i)\boriginal[\s:=]+#?1cb3f5\b', '(?i)\binverse[\s:=]+#?e34c0a\b']
+    - goal: Change just the red channel to 200.
+      see: ['(?i)\boriginal[\s:=]+#?c8b3f5\b', '(?i)\binverse[\s:=]+#?374c0a\b']
+    - goal: Change green to 9 and blue to 16. Leave red at 200.
+      see: ['(?i)\boriginal[\s:=]+#?c80910\b', '(?i)\binverse[\s:=]+#?37f6ef\b']
+
+- id: reserved-lap-pace
+  prompt: |
+    Create a practice track pace tool. I enter the number of laps and the total
+    elapsed minutes and seconds in separate fields. Each lap is 400 metres.
+    Display Distance in metres and Average lap in minutes and two-digit seconds
+    separated by a colon, rounded to the nearest second.
+  requirements:
+    - Converts the whole elapsed time before dividing by laps.
+    - Average lap rounds to the nearest second, including a carry into minutes.
+    - Updates both outputs when I change the lap count.
+  expect: {bar: any}
+  workflow:
+    - goal: Enter 7 laps in 12 minutes and 13 seconds.
+      see:
+        - '(?i)\bdistance[\s:=]+2[,\s]?800\s*m(?:et(?:res|ers))?\b'
+        - '(?i)\baverage\s+lap[\s:=]+0?1:45\b'
+    - goal: Change the elapsed time to 13 minutes 58 seconds.
+      see:
+        - '(?i)\bdistance[\s:=]+2[,\s]?800\s*m(?:et(?:res|ers))?\b'
+        - '(?i)\baverage\s+lap[\s:=]+0?2:00\b'
+    - goal: Correct the number of laps to 10 with the same elapsed time.
+      see:
+        - '(?i)\bdistance[\s:=]+4[,\s]?000\s*m(?:et(?:res|ers))?\b'
+        - '(?i)\baverage\s+lap[\s:=]+0?1:24\b'
+
+- id: reserved-kit-assembly
+  prompt: |
+    Make a workshop calculator for building toy tricycles. Each needs three wheels
+    and two pedals. I enter stock counts and want to see how many complete kits
+    we can pack, plus leftover parts. Label the three results Kits, Wheels left
+    and Pedals left. Start with empty inputs.
+  requirements:
+    - Either part can limit the number of kits.
+    - Leftover counts reflect the parts used by complete kits only.
+  expect: {bar: any}
+  workflow:
+    - goal: Start with 46 wheels and 13 pedals.
+      see:
+        - '(?i)\bkits[\s:=]+6(?:\s|$)'
+        - '(?i)\bwheels\s+left[\s:=]+28(?:\s|$)'
+        - '(?i)\bpedals\s+left[\s:=]+1(?:\s|$)'
+    - goal: Change the pedal count to 34.
+      see:
+        - '(?i)\bkits[\s:=]+15(?:\s|$)'
+        - '(?i)\bwheels\s+left[\s:=]+1(?:\s|$)'
+        - '(?i)\bpedals\s+left[\s:=]+4(?:\s|$)'
+    - goal: Reduce the number of wheels to 2.
+      see:
+        - '(?i)\bkits[\s:=]+0(?:\s|$)'
+        - '(?i)\bwheels\s+left[\s:=]+2(?:\s|$)'
+        - '(?i)\bpedals\s+left[\s:=]+34(?:\s|$)'

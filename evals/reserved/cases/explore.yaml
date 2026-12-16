@@ -1,0 +1,202 @@
+- id: reserved-rover
+  prompt: |
+    Build a toy rover on a square grid centered at the origin. It starts at
+    (0, 0) facing North. Give me buttons to turn left or right 90 degrees,
+    move forward one square and reset. North increases y and East increases x.
+    Include a compass and text readouts labeled Position with an (x, y) pair
+    and Facing with the direction written out.
+  requirements:
+    - Turns change the heading without changing the position.
+    - Moving updates the rover and the signed coordinates.
+    - Reset restores the starting point and heading.
+  expect: {bar: any}
+  workflow:
+    - goal: Move forward twice, then turn left.
+      see: ['(?i)\bposition[\s:]+\(\s*0\s*,\s*2\s*\)', '(?i)\bfacing[\s:]+west\b']
+    - goal: Move forward three squares.
+      see: ['(?i)\bposition[\s:]+\(\s*[-−]3\s*,\s*2\s*\)', '(?i)\bfacing[\s:]+west\b']
+    - goal: Turn left once and move forward one square.
+      see: ['(?i)\bposition[\s:]+\(\s*[-−]3\s*,\s*1\s*\)', '(?i)\bfacing[\s:]+south\b']
+    - goal: Reset the rover.
+      see: ['(?i)\bposition[\s:]+\(\s*0\s*,\s*0\s*\)', '(?i)\bfacing[\s:]+north\b']
+
+- id: reserved-logic-lab
+  prompt: |
+    Make a little logic lab with switches A and B and a choice of AND, OR
+    or XOR. Start on AND with both switches off. Draw the current gate and
+    light a lamp for a true result. Give a text summary under the drawing
+    in the form "0 AND 0 = 0" that updates after every change.
+  requirements:
+    - The lamp and equation reflect both switches.
+    - Changing the gate preserves the inputs.
+    - XOR behaves differently from OR when both inputs are on.
+  expect: {bar: any}
+  workflow:
+    - goal: Turn on switch B only.
+      see: ['(?i)\b0\s*AND\s*1\s*=\s*0\b']
+    - goal: Change to the XOR gate.
+      see: ['(?i)\b0\s*XOR\s*1\s*=\s*1\b']
+      absent: ['(?i)\b0\s*AND\s*1\s*=\s*0\b']
+    - goal: Turn on A as well.
+      see: ['(?i)\b1\s*XOR\s*1\s*=\s*0\b']
+      absent: ['(?i)\b0\s*XOR\s*1\s*=\s*1\b']
+    - goal: Leave both switches on and choose OR.
+      see: ['(?i)\b1\s*OR\s*1\s*=\s*1\b']
+      absent: ['(?i)\b1\s*XOR\s*1\s*=\s*0\b']
+
+- id: reserved-rhythm-copy
+  prompt: |
+    Make a visual rhythm game for a phone. The target is Tap, Rest, Tap, Clap.
+    Provide large Tap, Rest and Clap pads. Show my sequence in words under
+    Attempt and a count labeled Beats. Automatically check the fourth beat
+    and give Feedback of "Try again" or "In sync". Keep the attempt
+    visible until I clear it with a reset button.
+  requirements:
+    - Tapping the pads builds an ordered four-beat pattern.
+    - The fourth beat produces immediate feedback.
+    - Reset clears the attempt and feedback so I can try again.
+  expect: {bar: any}
+  workflow:
+    - goal: Play Tap, Tap, Rest, Clap in that order.
+      see:
+        - '(?i)\bbeats[\s:]+4\b'
+        - '(?i)\bfeedback[\s:]+try\s+again\b'
+        - '(?i)\battempt[\s:]+tap[\s,·|→—–-]+tap[\s,·|→—–-]+rest[\s,·|→—–-]+clap\b'
+      absent: ['(?i)\bfeedback[\s:]+in\s+sync\b']
+    - goal: Reset my attempt.
+      see: ['(?i)\bbeats[\s:]+0\b']
+      absent: ['(?i)\bfeedback[\s:]+(?:try\s+again|in\s+sync)\b', '(?i)\battempt[\s:]+tap\b']
+    - goal: Play Tap, Rest, Tap, Clap in that order.
+      see:
+        - '(?i)\bbeats[\s:]+4\b'
+        - '(?i)\bfeedback[\s:]+in\s+sync\b'
+        - '(?i)\battempt[\s:]+tap[\s,·|→—–-]+rest[\s,·|→—–-]+tap[\s,·|→—–-]+clap\b'
+      absent: ['(?i)\bfeedback[\s:]+try\s+again\b']
+
+- id: reserved-island-story
+  prompt: |
+    Make a short illustrated choose-your-path story. Begin at the Pier with a
+    choice of the Cave or the Hill. The Cave offers a Lantern to take. Stay
+    there until I choose to climb to the Hill. Lighting the lookout with the
+    Lantern ends the story at Beacon Bay. Without it the ending is Fog Cove.
+    At every scene, show the scene name after Location and the item after
+    Carrying, or Nothing if empty. Keep the item through the ending. Restart
+    from either ending with empty hands.
+  requirements:
+    - The two routes offer different choices.
+    - The ending depends on acquiring the lantern.
+    - Restart restores the initial location and inventory.
+  expect: {bar: any}
+  workflow:
+    - goal: Go into the Cave and take the Lantern.
+      see: ['(?i)\blocation[\s:]+(?:the\s+)?cave\b', '(?i)\bcarrying[\s:]+(?:a\s+|the\s+)?lantern\b']
+    - goal: Climb to the Hill and light the lookout.
+      see: ['(?i)\blocation[\s:]+beacon\s+bay\b', '(?i)\bcarrying[\s:]+(?:a\s+|the\s+)?lantern\b']
+    - goal: Restart the story.
+      see: ['(?i)\blocation[\s:]+(?:the\s+)?pier\b', '(?i)\bcarrying[\s:]+nothing\b']
+    - goal: Go straight to the Hill and try the lookout without visiting the Cave.
+      see: ['(?i)\blocation[\s:]+fog\s+cove\b', '(?i)\bcarrying[\s:]+nothing\b']
+      absent: ['(?i)\blocation[\s:]+beacon\s+bay\b']
+
+- id: reserved-letter-wheel
+  prompt: |
+    Build an alphabet wheel for a classroom. Type an English phrase and a signed
+    number of places to shift each letter. Move forward for positive shifts,
+    backward for negative ones and wrap around at each end of the alphabet.
+    Leave spaces, digits and punctuation alone. Keep the capital letters and
+    show Result followed by the transformed phrase as ordinary text.
+  requirements:
+    - Shifts wrap both ways and preserve letter case.
+    - Digits, punctuation and spacing survive edits.
+    - Changing either the phrase or shift updates the current result.
+  expect: {bar: any}
+  workflow:
+    - goal: Enter "Zebra 7!" without quotation marks and shift forwards 3 places.
+      see: ['(?i:\bresult)[\s:]+Cheud\s+7!']
+    - goal: Change the shift to minus two.
+      see: ['(?i:\bresult)[\s:]+Xczpy\s+7!']
+      absent: ['Cheud\s+7!']
+    - goal: Replace the phrase with "Abc, XYZ." and retain the negative shift.
+      see: ['(?i:\bresult)[\s:]+Yza,\s+VWX\.']
+      absent: ['Xczpy\s+7!']
+
+- id: reserved-cup-bracket
+  prompt: |
+    Make a four-team tournament bracket. The semifinals are Comets against
+    Badgers and Swifts against Otters. Tap a team in each match to advance
+    it to the final. Display the finalists as plain text labeled Finalist 1
+    and Finalist 2, in semifinal order, and the winner as Champion. Use
+    Pending for undecided slots. If I change either semifinal winner, clear
+    the old champion. Keep the bracket between visits.
+  requirements:
+    - Each semifinal controls its own place in the final.
+    - The champion survives a reload.
+    - Correcting a semifinal resets the championship decision.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Choose Badgers to win the first semifinal.
+      see: ['(?i)\bfinalist\s*1[\s:]+badgers\b', '(?i)\bfinalist\s*2[\s:]+pending\b']
+    - goal: Pick Otters as the second semifinal winner.
+      see:
+        - '(?i)\bfinalist\s*1[\s:]+badgers\b'
+        - '(?i)\bfinalist\s*2[\s:]+otters\b'
+        - '(?i)\bchampion[\s:]+pending\b'
+    - goal: Choose Badgers to win the final.
+      see: &champion
+        - '(?i)\bfinalist\s*1[\s:]+badgers\b'
+        - '(?i)\bfinalist\s*2[\s:]+otters\b'
+        - '(?i)\bchampion[\s:]+badgers\b'
+    - reload: true
+      see: *champion
+    - goal: Correct the first semifinal winner to Comets.
+      see:
+        - '(?i)\bfinalist\s*1[\s:]+comets\b'
+        - '(?i)\bfinalist\s*2[\s:]+otters\b'
+        - '(?i)\bchampion[\s:]+pending\b'
+      absent: ['(?i)\bchampion[\s:]+badgers\b']
+
+- id: reserved-gallery-tour
+  prompt: |
+    Build a pocket gallery of three original geometric illustrations named
+    Dune, Kite and Ripple in that order. Show one work at a time, starting
+    with Dune. Make Previous and Next wrap around. Caption the current piece
+    with its title and position such as Dune, 1 of 3. Let me star individual
+    pieces and print Starred or Unstarred next to the current caption.
+  requirements:
+    - All three artworks have distinct illustrations.
+    - Moving past either end wraps around.
+    - Starring is local to one artwork and sticks when navigating.
+  expect: {bar: any}
+  workflow:
+    - goal: Go back one piece using Previous.
+      see: ['(?i)\bripple[\s·,—–-]+3\s+of\s+3\b', '(?i)\bunstarred\b']
+    - goal: Star the current piece.
+      see: ['(?i)\bripple[\s·,—–-]+3\s+of\s+3\b', '(?i)\bstarred\b']
+      absent: ['(?i)\bunstarred\b']
+    - goal: Use Next to move forward one piece.
+      see: ['(?i)\bdune[\s·,—–-]+1\s+of\s+3\b', '(?i)\bunstarred\b']
+    - goal: Use Next twice more.
+      see: ['(?i)\bripple[\s·,—–-]+3\s+of\s+3\b', '(?i)\bstarred\b']
+      absent: ['(?i)\bunstarred\b']
+
+- id: reserved-tile-turns
+  prompt: |
+    Make a two-by-two tile puzzle. The tiles contain letters A, B, C, D in
+    reading order. Give me controls to rotate the whole square clockwise by
+    90 degrees and flip it left to right. Print the current row letters as
+    two plain text pairs labeled Top and Bottom. Count transformations under
+    Moves. Reset should restore the initial layout and zero moves.
+  requirements:
+    - Rotating and reflecting change the tile arrangement correctly.
+    - The row readouts always agree with the puzzle.
+    - Reset clears the move count as well as restoring the layout.
+  expect: {bar: any}
+  workflow:
+    - goal: Rotate the square clockwise once.
+      see: ['(?i)\btop[\s:]+C\s*A\b', '(?i)\bbottom[\s:]+D\s*B\b', '(?i)\bmoves[\s:]+1\b']
+    - goal: Flip left to right.
+      see: ['(?i)\btop[\s:]+A\s*C\b', '(?i)\bbottom[\s:]+B\s*D\b', '(?i)\bmoves[\s:]+2\b']
+    - goal: Rotate clockwise once more.
+      see: ['(?i)\btop[\s:]+B\s*A\b', '(?i)\bbottom[\s:]+D\s*C\b', '(?i)\bmoves[\s:]+3\b']
+    - goal: Reset the puzzle.
+      see: ['(?i)\btop[\s:]+A\s*B\b', '(?i)\bbottom[\s:]+C\s*D\b', '(?i)\bmoves[\s:]+0\b']

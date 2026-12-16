@@ -180,16 +180,18 @@ func TestEvolutionResumeAndValidation(t *testing.T) {
 			require.Len(t, h.Training, 2)
 			assert.Equal(t, first.Training[0], h.Training[0])
 			require.NotNil(t, h.Validation)
-			assert.Equal(t, win, h.Recommendation != "control")
+			assert.Equal(t, win, h.Nominee != "control")
+			assert.Equal(t, "control", h.Recommendation)
 			chosen, err := os.ReadFile(filepath.Join(opt.OutDir, "selected.md"))
 			require.NoError(t, err)
 			base, err := variantRolePrompt(s, s.Variants[0], opt.info.Role)
 			require.NoError(t, err)
-			expected := base
+			assert.Equal(t, base+"\n", string(chosen))
 			if win {
-				expected = h.Training[1].Ranked[0].role(base)
+				child, err := os.ReadFile(filepath.Join(opt.OutDir, "challenger.md"))
+				require.NoError(t, err)
+				assert.Equal(t, h.Training[1].Ranked[0].role(base)+"\n", string(child))
 			}
-			assert.Equal(t, expected+"\n", string(chosen))
 			require.NoError(t, evolve(ctx, s, opt, search, run))
 			search.Generations++
 			require.ErrorContains(t, evolve(ctx, s, opt, search, run), "finalized")

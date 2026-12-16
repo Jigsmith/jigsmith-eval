@@ -198,10 +198,12 @@ save to verify that the functional check catches it.
 
 In `evolve`, a failed workflow or app runtime error on a workflow case earns zero
 for that trial. A challenger that fails any required workflow cannot breed,
-enter the held-out comparison or be recommended. If an entire generation
+enter the held-out comparison or be nominated. If an entire generation
 has no eligible challengers, another generation starts from the guidance pool.
 When this happens in the last training round the holdout stays unused.
 Inspect the report or resume with more generations. Missing evaluation
 evidence, including an unsuccessful screenshot capture, invalidates the round.
 Start with a small set of calibrated tasks and reserve separate cases for
-validation.
+validation. The [promotion library](../evals/reserved/cases) is separate from
+both partitions. The CLI keeps its IDs and requests out of ordinary runs and
+searches. [Promotion](promotion.md) runs that entire library on the frozen pair.

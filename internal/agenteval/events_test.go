@@ -1,9 +1,11 @@
 package agenteval
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEventTrackerCountsToolsUsageAndRereads(t *testing.T) {
@@ -29,6 +31,76 @@ func TestEventTrackerCountsToolsUsageAndRereads(t *testing.T) {
 	assert.Equal(t, int64(100), p.InputTokens)
 	assert.InDelta(t, 0.01, p.CostUSD, 1e-9)
 	assert.Equal(t, "Built it.", tr.lastReply)
+}
+
+func TestEventsDistinguishHomeSavesFromAttemptsAndGalleryTiles(t *testing.T) {
+	var p Process
+	tr := newEventTracker(&p)
+	for _, line := range []string{
+		`{"type":"tool_execution_start","toolCallId":"a","toolName":"create_artifact"}`,
+		`{"type":"exhibit_artifact_saved"}`,
+		`{"type":"tool_execution_end","toolCallId":"a","toolName":"create_artifact"}`,
+		`{"type":"tool_execution_start","toolCallId":"b","toolName":"codemode"}`,
+		`{"type":"tool_execution_start","toolCallId":"c","parentToolCallId":"b","toolName":"set_home_widget"}`,
+		`{"type":"tool_execution_end","toolCallId":"c","parentToolCallId":"b","toolName":"set_home_widget","isError":true}`,
+		`{"type":"tool_execution_start","toolCallId":"d","parentToolCallId":"b","toolName":"set_home_widget"}`,
+		`{"type":"exhibit_home_widget_saved"}`,
+		`{"type":"tool_execution_end","toolCallId":"d","parentToolCallId":"b","toolName":"set_home_widget","isError":false}`,
+		`{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[{"id":"c","name":"set_home_widget"},{"id":"d","name":"set_home_widget"}]}}}`,
+		`{"type":"turn_end"}`,
+		`{"type":"agent_settled"}`,
+	} {
+		tr.observe([]byte(line))
+	}
+	b, err := json.Marshal(p)
+	require.NoError(t, err)
+	var r Run
+	require.NoError(t, json.Unmarshal(b, &r.Process))
+	assert.False(t, r.Process.IncompleteActions)
+	assert.Equal(t, 1, r.Process.ToolErrors)
+	assert.Equal(t, 2, r.Process.ToolCalls["set_home_widget"])
+	assert.Equal(t, 1, r.Process.ActionEvents["exhibit_home_widget_saved"])
+	assert.Zero(t, r.Process.ActionEvents["exhibit_widget_saved"])
+	assert.Equal(t, []string{
+		`unrequested event "exhibit_home_widget_saved" (1)`,
+		`unrequested tool "set_home_widget" (2)`,
+	}, unsolicitedActions(Case{}, &r))
+}
+
+func TestEventsMarkIncompleteToolEvidence(t *testing.T) {
+	start := `{"type":"tool_execution_start","toolCallId":"b","toolName":"codemode"}`
+	end := `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[]}}}`
+	for name, lines := range map[string][]string{
+		"malformed":           {"{"},
+		"no id":               {`{"type":"tool_execution_start","toolName":"get_state"}`},
+		"no start":            {end},
+		"unfinished":          {start},
+		"duplicate start":     {start, start, end},
+		"duplicate end":       {start, end, end},
+		"unexpected name":     {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"set_widget"}`},
+		"no codemode details": {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode"}`},
+		"missing nested tool": {start, `{"type":"tool_execution_end","toolCallId":"b","toolName":"codemode","result":{"details":{"calls":[{"id":"c","name":"set_home_widget"}]}}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var p Process
+			tr := newEventTracker(&p)
+			for _, line := range lines {
+				tr.observe([]byte(line))
+			}
+			tr.observe([]byte(`{"type":"agent_settled"}`))
+			assert.True(t, p.IncompleteActions)
+		})
+	}
+}
+
+func TestCodemodeCancellationBeforeExecution(t *testing.T) {
+	var p Process
+	tr := newEventTracker(&p)
+	tr.observe([]byte(`{"type":"tool_execution_start","toolCallId":"a","toolName":"codemode"}`))
+	tr.observe([]byte(`{"type":"tool_execution_end","toolCallId":"a","toolName":"codemode","isError":true,"result":{"details":{"calls":[{"id":"b","name":"create_artifact","status":"cancelled"}]}}}`))
+	tr.observe([]byte(`{"type":"agent_settled"}`))
+	assert.False(t, p.IncompleteActions)
+	assert.Zero(t, p.ToolCalls["create_artifact"])
 }
 
 func TestProviderErrorsAreRemembered(t *testing.T) {
