@@ -76,7 +76,7 @@ func TestOnlySuccessfulPromotionReplacesSelected(t *testing.T) {
 		harm bool
 		want string
 	}{
-		{"proposed", false, "promote"}, {"tie", false, "inconclusive"}, {"proposed", true, "blocked"},
+		{"proposed", false, "promote"}, {"tie", false, "inconclusive"}, {"", true, "blocked"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			st, opt := frozenStudy(t)
@@ -104,7 +104,17 @@ func TestOnlySuccessfulPromotionReplacesSelected(t *testing.T) {
 			d, err := st.execute(t.Context(), opt, false, run, testPanel(st, tc.vote))
 			require.NoError(t, err)
 			require.Equal(t, tc.want, d.Outcome)
-			require.InDelta(t, 1.92, d.Cost, 0.000001)
+			if tc.harm {
+				require.Zero(t, d.Cost)
+				require.NoDirExists(t, filepath.Join(opt.OutDir, "votes"))
+				data, err := os.ReadFile(filepath.Join(opt.OutDir, "decision.json"))
+				require.NoError(t, err)
+				require.NotContains(t, string(data), "net_win")
+				require.NotContains(t, string(data), "visual_contribution")
+				require.Contains(t, string(data), "completion_delta")
+			} else {
+				require.InDelta(t, 1.92, d.Cost, 0.000001)
+			}
 			require.FileExists(t, filepath.Join(opt.OutDir, "decision.md"))
 			var saved decision
 			require.NoError(t, readJSON(filepath.Join(opt.OutDir, "decision.json"), &saved))

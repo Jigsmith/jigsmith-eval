@@ -23,7 +23,7 @@ type interval struct {
 // Sample tasks with replacement, always carrying both prompts, all repetitions
 // and the entire panel together. Keep whole vote counts until the final
 // division so rounding cannot turn an exact five-point margin into a win.
-func pairedInterval(deltas []int, unitsPerTask int) interval {
+func pairedInterval(deltas []int, unitsPerTask int) *interval {
 	rng := rand.New(rand.NewPCG(1, 42))
 	n := len(deltas)
 	denominator := float64(n * unitsPerTask)
@@ -40,7 +40,7 @@ func pairedInterval(deltas []int, unitsPerTask int) interval {
 		samples[i] = sum
 	}
 	slices.Sort(samples)
-	return interval{
+	return &interval{
 		float64(estimate) / denominator,
 		float64(samples[bootstrapSamples/40]) / denominator,
 		float64(samples[bootstrapSamples-1-bootstrapSamples/40]) / denominator,
@@ -48,13 +48,13 @@ func pairedInterval(deltas []int, unitsPerTask int) interval {
 }
 
 type comparison struct {
-	Case        string  `json:"case"`
-	Repetition  int     `json:"repetition"`
-	Original    bool    `json:"original_passed"`
-	Proposed    bool    `json:"proposed_passed"`
-	Votes       []Vote  `json:"votes,omitempty"`
-	VoteBalance int     `json:"proposed_minus_original_votes"`
-	Advantage   float64 `json:"net_win"`
+	Case        string   `json:"case"`
+	Repetition  int      `json:"repetition"`
+	Original    bool     `json:"original_passed"`
+	Proposed    bool     `json:"proposed_passed"`
+	Votes       []Vote   `json:"votes,omitempty"`
+	VoteBalance int      `json:"proposed_minus_original_votes,omitempty"`
+	Advantage   *float64 `json:"net_win,omitempty"`
 }
 
 type judgeTally struct {
@@ -73,10 +73,10 @@ type decision struct {
 	Proposed    int          `json:"proposed_workflows"`
 	Tasks       int          `json:"tasks"`
 	Repetitions int          `json:"repetitions"`
-	Advantage   interval     `json:"net_win"`
-	Completion  interval     `json:"completion_delta"`
-	Visual      interval     `json:"visual_contribution"`
-	Judges      []judgeTally `json:"judges"`
+	Advantage   *interval    `json:"net_win,omitempty"`
+	Completion  *interval    `json:"completion_delta,omitempty"`
+	Visual      *interval    `json:"visual_contribution,omitempty"`
+	Judges      []judgeTally `json:"judges,omitempty"`
 	Comparisons []comparison `json:"comparisons"`
 	Cost        float64      `json:"cost_usd"`
 }
@@ -184,71 +184,25 @@ func (d *decision) check(p pair) {
 	}
 }
 
-// A completed workflow beats a failed one. Two failures tie. Only two
-// successful apps expose a comparable state, so only those go to the panel.
-func (d *decision) scorePair(p pair, panel []VisualJudge, votes []Vote) (comparison, error) {
-	trial := comparison{Case: p.task.ID, Repetition: p.original.Repetition, Original: completed(p.original), Proposed: completed(p.proposed), Votes: votes}
-	d.check(p)
-	for _, r := range []*Run{p.original, p.proposed} {
-		d.Cost += r.Process.CostUSD + r.Journey.CostUSD
-	}
-	if !trial.Original || !trial.Proposed {
-		if len(votes) != 0 {
-			return trial, fmt.Errorf("votes on incomparable outcomes")
-		}
-		if trial.Original {
-			trial.Advantage = -1
-		}
-		if trial.Proposed {
-			trial.Advantage = 1
-		}
-		return trial, nil
-	}
-	if len(votes) != len(panel) {
-		return trial, fmt.Errorf("%s #%d: missing panel votes", trial.Case, trial.Repetition)
-	}
-	for j, v := range votes {
-		cfg := panel[j]
-		if v.Family != cfg.Family || v.Model != cfg.Model || v.Provider != cfg.Provider || v.Reason == "" {
-			return trial, fmt.Errorf("invalid vote for %s", cfg.Family)
-		}
-		switch v.Winner {
-		case "original":
-			d.Judges[j].Original++
-			trial.VoteBalance--
-		case "proposed":
-			d.Judges[j].Proposed++
-			trial.VoteBalance++
-		case "tie":
-			d.Judges[j].Ties++
-		default:
-			return trial, fmt.Errorf("invalid winner %q", v.Winner)
-		}
-		d.Cost += v.CostUSD
-	}
-	trial.Advantage = float64(trial.VoteBalance) / float64(len(panel))
-	return trial, nil
-}
-
-// Compute one paired difference per task. A regression within any task is
-// decisive even if a different task gains more completions.
-func (d *decision) taskDelta(c Case, pairs []pair, panel []VisualJudge, votes [][]Vote) (int, int, error) {
-	var oldPass, newPass, oldSteps, newSteps, visual int
+// A regression within a task is decisive even if a different task gains
+// more completions. Record the workflow evidence before buying any votes.
+func (d *decision) taskDelta(c Case, pairs []pair) (int, error) {
+	var oldPass, newPass, oldSteps, newSteps int
 	for i, p := range pairs {
 		if p.task.ID != c.ID || p.original.Repetition != i+1 {
-			return 0, 0, fmt.Errorf("misaligned comparison for %s", c.ID)
+			return 0, fmt.Errorf("misaligned comparison for %s", c.ID)
 		}
-		trial, err := d.scorePair(p, panel, votes[i])
-		if err != nil {
-			return 0, 0, err
+		d.check(p)
+		for _, r := range []*Run{p.original, p.proposed} {
+			d.Cost += r.Process.CostUSD + r.Journey.CostUSD
 		}
+		trial := comparison{Case: c.ID, Repetition: i + 1, Original: completed(p.original), Proposed: completed(p.proposed)}
 		if trial.Original {
 			oldPass++
 		}
 		if trial.Proposed {
 			newPass++
 		}
-		visual += trial.VoteBalance
 		oldSteps += p.original.Journey.Completed
 		newSteps += p.proposed.Journey.Completed
 		d.Comparisons = append(d.Comparisons, trial)
@@ -261,38 +215,97 @@ func (d *decision) taskDelta(c Case, pairs []pair, panel []VisualJudge, votes []
 	if newPass <= len(pairs)/2 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%s: proposed workflow passed only %d of %d trials", c.ID, newPass, len(pairs)))
 	}
-	return newPass - oldPass, visual, nil
+	return newPass - oldPass, nil
 }
 
-func decide(s *Suite, nominee string, pairs []pair, panel []VisualJudge, votes [][]Vote) (*decision, error) {
+// A completed workflow beats a failed one. Two failures tie. Only two
+// successful apps expose a comparable state, so only those go to the panel.
+// Return integer units of one judge's vote to keep the cutoff exact.
+func (d *decision) scorePair(trial *comparison, panel []VisualJudge, votes []Vote) (int, error) {
+	if !trial.Original || !trial.Proposed {
+		if len(votes) != 0 {
+			return 0, fmt.Errorf("votes on incomparable outcomes")
+		}
+		if trial.Original {
+			return -len(panel), nil
+		}
+		if trial.Proposed {
+			return len(panel), nil
+		}
+		return 0, nil
+	}
+	trial.Votes = votes
+	if len(votes) != len(panel) {
+		return 0, fmt.Errorf("%s #%d: missing panel votes", trial.Case, trial.Repetition)
+	}
+	for j, v := range votes {
+		cfg := panel[j]
+		if v.Family != cfg.Family || v.Model != cfg.Model || v.Provider != cfg.Provider || v.Reason == "" {
+			return 0, fmt.Errorf("invalid vote for %s", cfg.Family)
+		}
+		switch v.Winner {
+		case "original":
+			d.Judges[j].Original++
+			trial.VoteBalance--
+		case "proposed":
+			d.Judges[j].Proposed++
+			trial.VoteBalance++
+		case "tie":
+			d.Judges[j].Ties++
+		default:
+			return 0, fmt.Errorf("invalid winner %q", v.Winner)
+		}
+		d.Cost += v.CostUSD
+	}
+	return trial.VoteBalance, nil
+}
+
+func decide(s *Suite, nominee string, pairs []pair, panel []VisualJudge, collect func() ([][]Vote, error)) (*decision, error) {
 	n, reps := len(s.Cases), s.Defaults.Repetitions
-	if n != reservedCount || reps < minRepetitions || len(pairs) != n*reps || len(votes) != len(pairs) {
+	if n != reservedCount || reps < minRepetitions || len(pairs) != n*reps {
 		return nil, fmt.Errorf("incomplete promotion sample")
 	}
 	if err := validatePanel(panel); err != nil {
 		return nil, err
 	}
 	d := &decision{Nominee: nominee, Tasks: n, Repetitions: reps}
-	for _, cfg := range panel {
-		d.Judges = append(d.Judges, judgeTally{Family: cfg.Family})
-	}
-	net, workflow, visual := make([]int, n), make([]int, n), make([]int, n)
+	workflow := make([]int, n)
 	for i, c := range s.Cases {
-		start, end := i*reps, (i+1)*reps
-		var err error
-		workflow[i], visual[i], err = d.taskDelta(c, pairs[start:end], panel, votes[start:end])
+		delta, err := d.taskDelta(c, pairs[i*reps:(i+1)*reps])
 		if err != nil {
 			return nil, err
 		}
-		net[i] = workflow[i]*len(panel) + visual[i]
+		workflow[i] = delta
 	}
-	d.Advantage = pairedInterval(net, reps*len(panel))
 	d.Completion = pairedInterval(workflow, reps)
-	d.Visual = pairedInterval(visual, reps*len(panel))
 	if len(d.Reasons) > 0 {
 		d.Outcome = "blocked"
 		return d, nil
 	}
+	votes, err := collect()
+	if err != nil {
+		return nil, err
+	}
+	if len(votes) != len(pairs) {
+		return nil, fmt.Errorf("incomplete promotion votes")
+	}
+	for _, cfg := range panel {
+		d.Judges = append(d.Judges, judgeTally{Family: cfg.Family})
+	}
+	net, visual := make([]int, n), make([]int, n)
+	for i := range d.Comparisons {
+		trial := &d.Comparisons[i]
+		units, err := d.scorePair(trial, panel, votes[i])
+		if err != nil {
+			return nil, err
+		}
+		advantage := float64(units) / float64(len(panel))
+		trial.Advantage = &advantage
+		net[i/reps] += units
+		visual[i/reps] += trial.VoteBalance
+	}
+	d.Advantage = pairedInterval(net, reps*len(panel))
+	d.Visual = pairedInterval(visual, reps*len(panel))
 	if d.Advantage.Lower <= minNetAdvantage {
 		d.Reasons = append(d.Reasons, "the 95% lower bound did not clear the 5 percentage point net win margin")
 	}

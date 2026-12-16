@@ -165,7 +165,7 @@ type studyPlan struct {
 func (st *study) design(adapter, pi, chromium string) (studyPlan, error) {
 	h := st.n.history
 	hash := sha256.New()
-	if err := json.NewEncoder(hash).Encode([]any{st.n.prompts, playerPrompt, controlsJS, panelPrompt, bootstrapSamples}); err != nil {
+	if err := json.NewEncoder(hash).Encode([]any{st.n.prompts, workflowEvidenceVersion, playerPrompt, pageProbe, controlsJS, panelPrompt, bootstrapSamples}); err != nil {
 		return studyPlan{}, err
 	}
 	for _, f := range st.n.builder.Extensions {
@@ -265,12 +265,9 @@ func (st *study) execute(ctx context.Context, opt Options, resume bool, run eval
 	if err != nil {
 		return nil, err
 	}
-	votes, err := st.collect(ctx, opt, pairs, panel)
-	if err != nil {
-		return nil, err
-	}
-	h := st.n.history
-	d, err := decide(st.suite, h.Nominee, pairs, st.judges, votes)
+	d, err := decide(st.suite, st.n.history.Nominee, pairs, st.judges, func() ([][]Vote, error) {
+		return st.collect(ctx, opt, pairs, panel)
+	})
 	if err != nil {
 		return nil, err
 	}
