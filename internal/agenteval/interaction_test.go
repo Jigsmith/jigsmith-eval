@@ -399,6 +399,18 @@ func TestBrowserRechecksSettledResult(t *testing.T) {
 		{"reappears", `this.textContent='Saved Retry'`, "Saved Retry", "still visible Retry"},
 		{"hidden", `this.hidden=true`, "", "blank screen"},
 		{"covered", `document.body.appendChild(document.createElement('div')).style.cssText='position:fixed;inset:0;z-index:9;background:lime'`, "", "blank screen"},
+		{"covered by error", `const error=document.body.appendChild(document.createElement('div'))
+                  error.style.cssText='position:fixed;inset:0;z-index:9;background:lime'
+                  error.textContent='Save failed'`, "Save failed", "missing Saved"},
+		{"click-through error", `const error=document.body.appendChild(document.createElement('div'))
+                  error.style.cssText='position:fixed;inset:0;z-index:9;background:lime;pointer-events:none'
+                  error.textContent='Save failed'`, "Save failed", "missing Saved"},
+		{"transparent color", `this.style.color='transparent';document.body.append('Save failed')`, "Save failed", "missing Saved"},
+		{"transparent fill", `this.style.webkitTextFillColor='transparent';document.body.append('Save failed')`, "Save failed", "missing Saved"},
+		{"inherited opacity", `this.innerHTML='<span style=opacity:0><span>Saved</span></span>Save failed'`, "Save failed", "missing Saved"},
+		{"visible through glass", `this.textContent='Saved for later'
+                  this.style.pointerEvents='none'
+                  document.body.appendChild(document.createElement('div')).style.cssText='position:fixed;inset:0;z-index:9;background:rgba(0,255,0,.4)'`, "Saved for later", ""},
 		{"truncated", `this.textContent='Saved '.repeat(14000)`, "Saved", "truncated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -451,6 +463,34 @@ func TestBrowserRechecksSettledResult(t *testing.T) {
 			require.Greater(t, green, red, "the final image must show the settled page")
 		})
 	}
+}
+
+func TestBrowserSeesOnlyUncoveredText(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<div style="position:relative;font:16px monospace;white-space:pre;width:24ch">Shown           Secret<b style="position:absolute;inset:0 0 0 12ch;background:white;pointer-events:none">Error</b></div>
+	<div style="position:relative;pointer-events:none;clip-path:inset(0)">Readable</div>
+	<div style="position:relative"><span style="position:absolute;inset:0;opacity:.2"><i style="display:block;height:100%;background:white"></i></span>Dimmed</div>
+	<div style="width:6ch;font:16px monospace">Words wrap</div>
+	<div style="position:relative;font:16px monospace">SavHIDEed<span style="position:absolute;inset:0 auto 0 3ch;width:4ch;background:white"></span></div>
+	<div style="color:transparent">Invisible<span style="-webkit-text-fill-color:black">Filled</span></div>
+	<button onclick="this.textContent=getComputedStyle(document.querySelector('b')).pointerEvents==='none'?'Done':'Changed'">Finish</button>
+	<div style="margin-top:120vh">Scrollable</div>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Finish", MaxActions: 1, See: []string{"Done"}, Absent: []string{"Secret", "Invisible"}}}}
+	player := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+		for _, word := range []string{"Shown", "Error", "Readable", "Dimmed", "Words wrap", "Filled", "Scrollable"} {
+			require.Contains(t, in.Screen.Text, word)
+		}
+		require.NotContains(t, in.Screen.Text, "Secret")
+		require.NotContains(t, in.Screen.Text, "Invisible")
+		require.NotContains(t, in.Screen.Text, "HIDE")
+		require.NotContains(t, in.Screen.Text, "Saved", "occlusion must not concatenate unrelated fragments")
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.True(t, j.Passed, "%+v", j)
 }
 
 func TestBrowserSettlingKeepsFailedTrace(t *testing.T) {

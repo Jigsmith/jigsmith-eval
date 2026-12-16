@@ -156,8 +156,10 @@ ten-minute wall-clock limit.
 
 The verifier uses rendered DOM text, including scrollable content. It
 excludes hidden fields, clipped text fragments, offscreen fixed elements,
-chooser options and editable text. Hidden and disabled native options
-cannot be selected.
+chooser options, editable text and transparent text. It checks whether a
+solid overlay covers the text in the viewport. Text behind complex images
+or pseudo-elements and low contrast can still fool this check. Hidden and
+disabled native options cannot be selected.
 The verifier marks the evaluation incomplete if the screen text exceeds
 64,000 UTF-16 code units. The shorter text excerpt sent to the player has
 a separate 6,000-byte limit. Results drawn only on a canvas or inside an
