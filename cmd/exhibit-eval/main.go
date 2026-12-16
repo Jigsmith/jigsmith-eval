@@ -29,6 +29,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "promote":
+		err = promote(os.Args[2:])
 	case "evolve":
 		err = run(os.Args[2:], true)
 	case "run":
@@ -55,10 +57,11 @@ func usage() {
 
   exhibit-eval run [flags] <suite.yaml>     run a suite and write a report
   exhibit-eval evolve [flags] <suite.yaml>  breed and compare role prompts
+  exhibit-eval promote [flags] <search-dir> test one frozen nominee on reserved workflows
   exhibit-eval report -o <dir> <results>... merge result directories into one report
   exhibit-eval list <suite.yaml>            show a suite's variants and cases
 
-Use "run -h" or "evolve -h" for flags. Guide: docs/agent-evals.md
+Use "run -h", "evolve -h" or "promote -h" for flags. Guide: docs/agent-evals.md
 `)
 }
 
@@ -104,18 +107,9 @@ func run(args []string, evolve bool) error {
 	if err := suite.Filter(splitList(variants), splitList(*cases)); err != nil {
 		return err
 	}
-	env := os.Getenv
-	if *envFile != "" {
-		values, err := readEnvFile(*envFile)
-		if err != nil {
-			return err
-		}
-		env = func(k string) string {
-			if v, ok := values[k]; ok {
-				return v
-			}
-			return os.Getenv(k)
-		}
+	env, err := keyLookup(*envFile)
+	if err != nil {
+		return err
 	}
 	if *out == "" && search.Resume {
 		return fmt.Errorf("-resume requires -o")
@@ -148,6 +142,56 @@ func run(args []string, evolve bool) error {
 	abs, _ := filepath.Abs(*out)
 	fmt.Fprintf(os.Stderr, "\nreport: %s\n", filepath.Join(abs, "report.html"))
 	return nil
+}
+
+func keyLookup(file string) (func(string) string, error) {
+	if file == "" {
+		return os.Getenv, nil
+	}
+	values, err := readEnvFile(file)
+	if err != nil {
+		return nil, err
+	}
+	return func(k string) string {
+		if v, ok := values[k]; ok {
+			return v
+		}
+		return os.Getenv(k)
+	}, nil
+}
+
+func promote(args []string) error {
+	fs := flag.NewFlagSet("promote", flag.ContinueOnError)
+	var p agenteval.Promotion
+	var opt agenteval.Options
+	fs.StringVar(&p.Config, "config", "evals/reserved/promotion.yaml", "YAML player and independent visual judges")
+	fs.BoolVar(&p.DryRun, "dry-run", false, "check the search and print the plan without model calls or writes")
+	fs.BoolVar(&p.Resume, "resume", false, "resume an unfinished promotion with the same inputs")
+	fs.IntVar(&opt.Repetitions, "reps", 3, "paired builds per task (minimum 3)")
+	fs.IntVar(&opt.Parallel, "parallel", 2, "concurrent build conversations")
+	fs.StringVar(&opt.Adapter, "adapter", envOr("EXHIBIT_EVAL_ADAPTER", "exhibit-eval-adapter"), "same Exhibit adapter as the search")
+	fs.StringVar(&opt.PiBin, "pi", envOr("PI_BIN", "pi"), "Pi executable")
+	fs.StringVar(&opt.Chromium, "chromium", "", "Chromium executable (required, auto-detected)")
+	envFile := fs.String("env-file", "", "KEY=VALUE file of API keys")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("promote takes one completed search directory")
+	}
+	p.SearchDir = fs.Arg(0)
+	opt.Log = os.Stderr
+	env, err := keyLookup(*envFile)
+	if err != nil {
+		return err
+	}
+	opt.Env = env
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return agenteval.Promote(ctx, opt, p)
 }
 
 func report(args []string) error {

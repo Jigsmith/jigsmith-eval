@@ -5,9 +5,10 @@ artifact agent. Run the same requests against each variant and review the
 resulting artifacts, checks, screenshots, tool calls and costs side by side.
 
 The `evolve` command breeds prompt additions over multiple generations.
-It keeps the original role as a control, evaluates the strongest challenger on
-reserved cases, and exports a role file for human review. It never writes to
-an Exhibit checkout or updates a deployed prompt.
+It nominates a challenger against the original role. The separate `promote`
+command requires evidence from 32 reserved browser workflows and independent
+visual judges before changing the selected role. Neither command writes to an
+Exhibit checkout or updates a deployed prompt.
 
 ## Try the CLI
 
@@ -95,10 +96,22 @@ how to evaluate a proposed change on fresh requests.
 - `evolution.md` shows rankings, lineage, cost and links to every comparison.
 - `evolution.json` checkpoints completed generations. Use a fresh directory for
   a different experiment.
-- `challenger.md` and `selected.md` contain complete role overrides. A
-  challenger must outperform the control on training and held-out cases
-  without reducing check pass rates to be recommended. In a workflow
-  experiment it also has to pass every required task in both rounds.
+- `challenger.md` contains the finalist. `selected.md` keeps the incumbent
+  until a separate promotion succeeds.
+
+## Check a nominee before using it
+
+For a completed search with a real model and an eligible nominee, preview
+the cost drivers without API keys or new builds.
+
+```sh
+bin/exhibit-eval promote -dry-run evals/results/real-search
+```
+
+The default comparison requires 192 builds, browser player calls and up to
+192 blinded visual votes. [The promotion guide](docs/promotion.md) covers
+credentials, interruption recovery, regression checks and how to interpret
+the paired confidence interval.
 
 Run only trusted adapters, extensions and suites. Browser checks execute
 generated HTML and can access the network. Protect output directories, which

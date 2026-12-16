@@ -1,15 +1,18 @@
 package agenteval
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,8 +39,10 @@ type BrowserPass struct {
 	DarkBackground  string `json:"dark_background"`
 	LightText       string `json:"light_text_color"`
 	DarkText        string `json:"dark_text_color"`
-	// Visible says whether the page drew anything: text, a canvas or an SVG.
-	Visible bool `json:"visible"`
+	// Visible records the light desktop opening. BlankViews also retains
+	// blank app and widget captures from any earlier partial attempt.
+	Visible    bool     `json:"visible"`
+	BlankViews []string `json:"blank_views,omitempty"`
 }
 
 // Shot is one screenshot, relative to the results directory.
@@ -47,6 +52,7 @@ type Shot struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
 	Dark   bool   `json:"dark"`
+	Blank  bool   `json:"blank,omitempty"`
 }
 
 type viewport struct {
@@ -57,10 +63,20 @@ type viewport struct {
 	widget        bool
 }
 
+func (vp viewport) emulate() chromedp.Action[chromedp.Void] {
+	opts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
+	if vp.mobile {
+		opts = append(opts, chromedp.EmulatePortrait, chromedp.EmulateMobile, chromedp.EmulateTouch)
+	}
+	return chromedp.EmulateViewport(int64(vp.width), int64(vp.height), opts...)
+}
+
+var phone = viewport{name: "phone-light", width: 390, height: 844, scale: 2, mobile: true}
+
 var viewports = []viewport{
 	{name: "desktop-light", width: 1280, height: 800, scale: 1},
 	{name: "desktop-dark", width: 1280, height: 800, scale: 1, dark: true},
-	{name: "phone-light", width: 390, height: 844, scale: 2, mobile: true},
+	phone,
 }
 
 // The card tile's size in Exhibit's docs/widgets.md.
@@ -72,9 +88,10 @@ var widgetViewports = []viewport{
 // browser renders artifacts from the results directory over loopback HTTP, so
 // localStorage and module scripts behave as they do on a real origin.
 type browser struct {
-	root   context.Context
-	cancel func()
-	mu     sync.Mutex // one render at a time keeps memory bounded
+	root       context.Context
+	cancel     func()
+	mu         *sync.Mutex        // one render at a time keeps memory bounded
+	checkpoint *browserCheckpoint // private to one promotion trial
 }
 
 // FindChromium returns a headless Chromium to drive: explicit, then
@@ -116,6 +133,7 @@ func newBrowser(binary string) (*browser, error) {
 	}
 	return &browser{
 		root:   root,
+		mu:     new(sync.Mutex),
 		cancel: func() { cancelRoot(); cancelAlloc() },
 	}, nil
 }
@@ -123,6 +141,21 @@ func newBrowser(binary string) (*browser, error) {
 func (b *browser) Close() {
 	b.cancel()
 }
+
+func (p *BrowserPass) addShot(shot Shot) {
+	p.Shots = append(p.Shots, shot)
+	if shot.Blank {
+		p.recordBlank(shot.Name)
+	}
+}
+
+func (p *BrowserPass) recordBlank(name string) {
+	if !slices.Contains(p.BlankViews, name) {
+		p.BlankViews = append(p.BlankViews, name)
+	}
+}
+
+func (p *BrowserPass) allVisible() bool { return p.Visible && len(p.BlankViews) == 0 }
 
 // render loads a run's exported artifact (and widget, when there is one) at
 // each viewport, saving screenshots beside it.
@@ -137,10 +170,10 @@ func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidg
 			pass.CaptureErrors = append(pass.CaptureErrors, vp.name+": "+err.Error())
 			continue
 		}
-		pass.Shots = append(pass.Shots, m.shot)
+		pass.addShot(m.shot)
 		switch vp.name {
 		case "desktop-light":
-			pass.LightBackground, pass.LightText, pass.Visible = m.background, m.text, m.visible
+			pass.LightBackground, pass.LightText, pass.Visible = m.background, m.text, !m.shot.Blank
 		case "desktop-dark":
 			pass.DarkBackground, pass.DarkText = m.background, m.text
 		case "phone-light":
@@ -154,7 +187,7 @@ func (b *browser) render(ctx context.Context, resultsDir, runDir string, hasWidg
 				pass.CaptureErrors = append(pass.CaptureErrors, vp.name+": "+err.Error())
 				continue
 			}
-			pass.Shots = append(pass.Shots, m.shot)
+			pass.addShot(m.shot)
 		}
 	}
 	pass.Errors = errs.sorted(20)
@@ -166,7 +199,6 @@ type measured struct {
 	background string
 	text       string
 	overflow   int
-	visible    bool
 }
 
 // pageMeasure is what pageProbe returns.
@@ -203,24 +235,20 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 
-	drain := watchErrors(tab, errs, nil)
+	drain := b.watchErrors(tab, errs, nil)
 
 	scheme := "light"
 	if vp.dark {
 		scheme = "dark"
-	}
-	opts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
-	if vp.mobile {
-		opts = append(opts, chromedp.EmulatePortrait, chromedp.EmulateMobile, chromedp.EmulateTouch)
 	}
 	url := server.URL + "/" + file
 
 	timed, cancelTimeout := context.WithTimeout(tab, 30*time.Second)
 	defer cancelTimeout()
 	var probe pageMeasure
-	var png []byte
+	var pixels []byte
 	err := chromedp.Do(timed,
-		chromedp.EmulateViewport(int64(vp.width), int64(vp.height), opts...),
+		vp.emulate(),
 		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 			_, err := cdp.Call(ctx, t, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
 				Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}},
@@ -229,15 +257,10 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		}),
 		chromedp.Navigate(url),
 		chromedp.Sleep(1500*time.Millisecond), // let startup scripts and fonts settle
-		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-			var err error
-			if probe, err = chromedp.Evaluate[pageMeasure](pageProbe)(ctx, t); err != nil {
-				return err
-			}
-			png, err = chromedp.CaptureScreenshot()(ctx, t)
-			return err
-		}),
 	)
+	if err == nil {
+		pixels, probe, err = captureExport[pageMeasure](timed, url, pageProbe, nil)
+	}
 	if closeErr := drain(); err == nil {
 		err = closeErr
 	}
@@ -247,14 +270,114 @@ func (b *browser) shoot(ctx context.Context, resultsDir, runDir, file string, vp
 		}
 		return measured{}, err
 	}
+	// A hidden page, empty canvas or transparent SVG can look populated
+	// in the DOM while painting exactly one color.
+	painted, err := hasContrast(pixels)
+	if err != nil {
+		return measured{}, err
+	}
+	// A gallery tile can be pure CSS artwork. App documents also need
+	// visible content such as text or a canvas behind their controls.
+	blank := !painted || (!vp.widget && !probe.Visible)
+	if blank {
+		if err := b.checkpoint.blank(vp.name); err != nil {
+			return measured{}, err
+		}
+	}
 	rel := filepath.Join(runDir, vp.name+".png")
-	if err := os.WriteFile(filepath.Join(resultsDir, rel), png, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(resultsDir, rel), pixels, 0o644); err != nil {
 		return measured{}, err
 	}
 	return measured{
-		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark},
-		background: probe.Background, text: probe.Text, overflow: probe.Overflow, visible: probe.Visible,
+		shot:       Shot{Name: vp.name, File: filepath.ToSlash(rel), Width: vp.width, Height: vp.height, Dark: vp.dark, Blank: blank},
+		background: probe.Background, text: probe.Text, overflow: probe.Overflow,
 	}, nil
+}
+
+// Only a completely uniform screenshot is conclusive here. The visual
+// panel still judges readability, contrast, layout and hierarchy.
+func hasContrast(pixels []byte) (bool, error) {
+	img, err := png.Decode(bytes.NewReader(pixels))
+	if err != nil {
+		return false, err
+	}
+	b := img.Bounds()
+	base := img.At(b.Min.X, b.Min.Y)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if img.At(x, y) != base {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+var errLeftApp = errors.New("browser left the exported app")
+
+// Inspect the main frame independently of page JavaScript. Only the
+// console drain may run on any document, including after a redirect.
+func mainFrame(ctx context.Context, url string) (*cdp.Frame, error) {
+	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
+	if err != nil {
+		return nil, err
+	}
+	frame := tree.FrameTree.Frame
+	// Hash and query state can change within the exported document.
+	location, _, _ := strings.Cut(frame.URL, "?")
+	if url != "" && (frame.UnreachableURL != "" || location != url) {
+		return nil, errLeftApp
+	}
+	return frame, nil
+}
+
+// Share the app's DOM, never its globals or patched browser prototypes.
+// Resolve the current frame and world on each call. A reload invalidates
+// previous execution contexts even when the URL and frame ID stay the same.
+func evaluateIsolated[T any](ctx context.Context, url, expression string) (T, error) {
+	var zero T
+	frame, err := mainFrame(ctx, url)
+	if err != nil {
+		return zero, err
+	}
+	world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{
+		FrameID: frame.ID, WorldName: "exhibit-eval",
+	})
+	if err != nil {
+		return zero, err
+	}
+	if world.ExecutionContextID == 0 {
+		return zero, errors.New("missing isolated browser execution context")
+	}
+	return chromedp.Run(ctx, chromedp.Evaluate[T](expression, func(p *runtime.EvaluateParams) {
+		p.ContextID = world.ExecutionContextID
+	}))
+}
+
+// Paint the page before inspecting it. Keep the pixels and observation
+// together only if the same exported document survived both operations.
+func captureExport[T any](ctx context.Context, url, expression string, clip *page.Viewport) ([]byte, T, error) {
+	var zero T
+	before, err := mainFrame(ctx, url)
+	if err != nil {
+		return nil, zero, err
+	}
+	shot, err := chromedp.Call(ctx, page.CaptureScreenshot, page.CaptureScreenshotParams{Clip: clip})
+	if err != nil {
+		return nil, zero, err
+	}
+	observation, err := evaluateIsolated[T](ctx, url, expression)
+	if err != nil {
+		return nil, zero, err
+	}
+	after, err := mainFrame(ctx, url)
+	if err != nil {
+		return nil, zero, err
+	}
+	if before.LoaderID != after.LoaderID {
+		return nil, zero, errLeftApp
+	}
+	return shot.Data, observation, nil
 }
 
 func firstLine(s string) string {
@@ -289,7 +412,9 @@ func browserChecks(p *BrowserPass) []Check {
 		}
 		return out
 	}
-	if !p.Visible {
+	if len(p.BlankViews) > 0 {
+		out = append(out, fail("renders_content", "empty render on "+strings.Join(p.BlankViews, ", ")))
+	} else if !p.Visible {
 		out = append(out, fail("renders_content", "the page drew no text, canvas, SVG or image"))
 	} else {
 		out = append(out, pass("renders_content", ""))
@@ -332,7 +457,7 @@ func artifactServer(resultsDir, runDir, file string) *httptest.Server {
 	}))
 }
 
-func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() error {
+func (b *browser) watchErrors(tab context.Context, errs set, action *atomic.Int32) func() error {
 	// Subscribe before navigation. Cancelling the subscription discards
 	// queued events, so consume through a marker before closing the tab.
 	ctx, cancel := context.WithCancel(tab)
@@ -340,7 +465,7 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 	marker := rand.Text()
 	seen := set{}
 	drained := make(chan struct{})
-	var streamErr error
+	var streamErr, checkpointErr error
 	go func() {
 		defer close(drained)
 		for m, err := range messages {
@@ -362,6 +487,9 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 				message := string(m.Type) + ": " + clip(text, 500)
 				if action != nil {
 					message = fmt.Sprintf("after action %d: %s", action.Load(), message)
+				}
+				if _, duplicate := seen[message]; !duplicate && checkpointErr == nil {
+					checkpointErr = b.checkpoint.runtime(message)
 				}
 				seen.add(message)
 			}
@@ -385,9 +513,7 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 		for m := range seen {
 			errs.add(m)
 		}
-		if err == nil {
-			err = streamErr
-		}
+		err = errors.Join(err, streamErr, checkpointErr)
 		if err != nil {
 			return fmt.Errorf("drain browser console: %w", err)
 		}
@@ -398,16 +524,6 @@ func watchErrors(tab context.Context, errs set, action *atomic.Int32) func() err
 // Use an isolated world so that changes to the app's console cannot hide
 // the marker. Chromium delivers console events in order on this target.
 func markConsole(ctx context.Context, marker string) error {
-	tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
-	if err != nil {
-		return err
-	}
-	world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{FrameID: tree.FrameTree.Frame.ID})
-	if err != nil {
-		return err
-	}
-	_, err = chromedp.Call(ctx, runtime.Evaluate, runtime.EvaluateParams{
-		ContextID: world.ExecutionContextID, Expression: fmt.Sprintf("console.debug(%q)", marker),
-	})
+	_, err := evaluateIsolated[chromedp.Void](ctx, "", fmt.Sprintf("console.debug(%q)", marker))
 	return err
 }

@@ -92,10 +92,11 @@ handling work as for `run`.
   finalists. With no eligible parents the next generation samples fresh
   guidance. With no eligible finalist the holdout remains unused.
 - The strongest eligible challenger from the last generation faces the control on
-  the held-out cases. For a recommendation it must strictly beat the control
+  the held-out cases. For a nomination it must strictly beat the control
   on fitness and match or improve mean check pass rate in **both** the last
   training round and validation. Both prompts must complete every conversation
-  in those rounds. Otherwise the control remains selected.
+  in those rounds. The incumbent stays selected until a successful
+  [promotion](promotion.md) on the independent reserved workflows.
 
 ### Continuing a search
 
@@ -124,10 +125,9 @@ rounds, links to the exact role files and each harness report. The atomic
 `evolution.json` checkpoint records the lineage and scores. After validation,
 `challenger.md` and `selected.md` are complete role overrides suitable for
 `system_prompt_file`. Clear any inherited `system_prompt_append` when reusing
-them. Compare the additions to the control, inspect per-case regressions,
-review model-generated instructions for conflicts, and confirm promising
-results on fresh cases before proposing a production edit. A small gain on
-one split can be noise.
+them. A search win appears in `nominee`. Run [the promotion check](promotion.md)
+before proposing a production edit. Review the exact change for conflicts
+even if the statistical and behavioral checks pass.
 
 ## How a run works
 

@@ -6,7 +6,7 @@ Reply with one JSON object, no commentary. Supply 1 to 5 actions. For example:
 Use integer control IDs from the current observation. They are refreshed after each turn. Plan several simple actions together only when controls are stable. Stop the batch when a new control or screen is expected. If an action did not work, try a different approach. The history includes prior actions and any interaction errors.
 
 Available operations:
-- click a control by id, or use a point in screenshot CSS pixels with x and y
+- click to tap a control by id or tap a position on the 390 × 844 phone screenshot using x and y
 - fill by id with text to replace an editable value. Use YYYY-MM-DD for date, HH:MM for time and YYYY-MM-DDTHH:MM for datetime-local
 - select by id with text equal to the visible option label
 - press a single printable character, or use text Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight or Space

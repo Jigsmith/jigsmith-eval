@@ -44,24 +44,67 @@
       box.bottom > bounds.top && box.left < bounds.right && box.top < bounds.bottom;
   }
 
-  // Hit-test individual glyphs for non-rectangular clips. Chromium
-  // applies both clip-path and legacy clip:rect() during hit testing.
-  function paintedCenter(box, bounds) {
-    const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
-    if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return false;
-    if (!bounds.shapes.length) return true;
-    const hits = document.elementsFromPoint(x, y);
-    return bounds.shapes.every(p => hits.some(hit => p.contains(hit)));
+  // Let Chromium parse every computed CSS color syntax, including
+  // wide-gamut colors. Read one pixel per distinct color, not per glyph.
+  const colors = new Map();
+  const pixel = new OffscreenCanvas(1, 1).getContext('2d', {willReadFrequently: true});
+  function alpha(color) {
+    if (!colors.has(color)) {
+      pixel.clearRect(0, 0, 1, 1);
+      pixel.fillStyle = color;
+      pixel.fillRect(0, 0, 1, 1);
+      colors.set(color, pixel.getImageData(0, 0, 1, 1).data[3]);
+    }
+    return colors.get(color);
   }
 
-  // Most nodes fit in a single range. Split only partially clipped ranges
-  // so the visible prefix cannot expose an answer hidden in the suffix.
+  // An opaque background can obscure the text beneath it. A transparent
+  // hit target or a translucent ancestor need not hide the underlying text.
+  const blockers = new Map();
+  function opaque(el) {
+    if (!blockers.has(el)) {
+      const css = getComputedStyle(el);
+      let solid = css.backgroundClip !== 'text' && alpha(css.backgroundColor) === 255;
+      for (let p = el; solid && p; p = p.parentElement) solid = Number(getComputedStyle(p).opacity) === 1;
+      blockers.set(el, solid);
+    }
+    return blockers.get(el);
+  }
+
+  // Query paint order even for click-through overlays and noninteractive
+  // text. Restore normal hit testing before dispatching any real action.
+  function inspect(read) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('* { pointer-events: auto !important }');
+    document.adoptedStyleSheets.push(sheet);
+    try { return read(); }
+    finally { document.adoptedStyleSheets.pop(); }
+  }
+
+  function paintedCenter(box, bounds, textParent) {
+    const x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
+    if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return false;
+    const hits = document.elementsFromPoint(x, y);
+    // Chromium applies both clip-path and legacy clip:rect() during hit testing.
+    if (!bounds.shapes.every(p => hits.some(hit => p.contains(hit)))) return false;
+    if (!textParent) return true;
+    const index = hits.indexOf(textParent);
+    // A glyph outside its current scrollport can be reachable through
+    // scrolling. Only compare layers when both are present at this point.
+    return index <= 0 || !hits.slice(0, index).some(opaque);
+  }
+
+  // Keep whole off-screen ranges that are reachable by scrolling. In the
+  // viewport a single range can contain both exposed and covered words.
   function fragment(node, range, box, bounds, start, end) {
-    if (!intersects(box, bounds)) return '';
-    if (!bounds.shapes.length && box.left >= bounds.left && box.right <= bounds.right &&
+    // Soft-wrapped spaces have zero width. Keep a separator there and
+    // across hidden fragments so unrelated words cannot fuse into a match.
+    if (!intersects(box, bounds)) return ' ';
+    const offscreen = box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight;
+    if (offscreen && !bounds.shapes.length && box.left >= bounds.left && box.right <= bounds.right &&
         box.top >= bounds.top && box.bottom <= bounds.bottom) return node.data.slice(start, end);
     if (end - start <= 1) {
-      return paintedCenter(box, bounds) ? node.data.slice(start, end) : '';
+      return paintedCenter(box, bounds, node.parentElement) ? node.data.slice(start, end) : ' ';
     }
     const mid = Math.floor((start + end) / 2);
     range.setStart(node, start);
@@ -80,15 +123,17 @@
     while (result.length <= limit && (node = walker.nextNode())) {
       const el = node.parentElement;
       if (!el || (!editing && el.isContentEditable) || el.closest('script,style,template,noscript,select,textarea')) continue;
+      const css = getComputedStyle(el);
+      if (alpha(css.webkitTextFillColor || css.color) === 0) continue;
       range.selectNodeContents(node);
       const box = range.getBoundingClientRect();
       const text = fragment(node, range, box, paintBounds(el), 0, node.length);
-      if (!text) continue;
+      if (!text.trim()) continue;
       let block = el;
       while (block.parentElement && getComputedStyle(block).display === 'inline') block = block.parentElement;
       if (previous && (block !== previousBlock || box.top >= previous.bottom || box.bottom <= previous.top)) result += '\n';
       else if (previous && box.left > previous.right + 2) result += ' ';
-      const pre = getComputedStyle(el).whiteSpace.startsWith('pre');
+      const pre = css.whiteSpace.startsWith('pre');
       result += pre ? text : text.replace(/\s+/g, ' ');
       previous = box;
       previousBlock = block;
@@ -133,14 +178,14 @@
     };
   }
   if (!action) {
-    return {
+    return inspect(() => ({
       ...visibleText(document.body, 64000),
       controls: fields.map(describe), width: innerWidth, height: innerHeight, scroll: Math.round(scrollY)
-    };
+    }));
   }
   const el = fields[action.id - 1];
   if (!el) return {problem: 'Control is no longer available'};
-  const info = describe(el, action.id - 1);
+  const info = inspect(() => describe(el, action.id - 1));
   if (info.kind !== action.kind || info.label !== action.label)
     return {problem: 'Controls changed. Inspect the new screen.'};
   if (info.disabled) return {problem: 'Control is disabled'};

@@ -44,15 +44,25 @@ func TestParseJudgementRefusesMissingScores(t *testing.T) {
 func TestLastAssistantTextReadsPiJSONMode(t *testing.T) {
 	stream := []byte(`{"type":"session"}
 {"type":"message_end","message":{"role":"user","content":"hi"}}
-{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"{\"a\":1}"}],"usage":{"cost":{"total":0.002}}}}
+{"type":"message_end","message":{"role":"assistant","provider":"wrong","model":"first","content":"earlier"}}
+{"type":"message_end","message":{"role":"assistant","provider":"right","model":"final","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"{\"a\":1}"}],"usage":{"cost":{"total":0.002}}}}
 `)
-	text, cost, perr := lastAssistantText(stream)
-	assert.Equal(t, `{"a":1}`, text)
-	assert.InDelta(t, 0.002, cost, 1e-9)
-	assert.Empty(t, perr)
+	reply := lastAssistantReply(stream)
+	assert.Equal(t, `{"a":1}`, reply.text)
+	assert.JSONEq(t, `"right"`, string(reply.provider))
+	assert.JSONEq(t, `"final"`, string(reply.model))
+	assert.InDelta(t, 0.002, reply.cost, 1e-9)
+	assert.Empty(t, reply.providerErr)
 
-	_, _, perr = lastAssistantText([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401"}}`))
-	assert.Equal(t, "401", perr)
+	reply = lastAssistantReply([]byte(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401"}}`))
+	assert.Equal(t, "401", reply.providerErr)
+
+	for _, stop := range []string{"aborted", "error"} {
+		reply = lastAssistantReply([]byte(`{"type":"message_end","message":{"role":"assistant","content":"earlier"}}
+{"type":"message_end","message":{"role":"assistant","stopReason":"` + stop + `","content":"interrupted"}}`))
+		assert.Contains(t, reply.providerErr, stop)
+		assert.Empty(t, reply.text)
+	}
 }
 
 // The judge reads the widget too: without it, it took every reply that

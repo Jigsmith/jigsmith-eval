@@ -3,12 +3,14 @@ package agenteval
 import (
 	"context"
 	"encoding/json"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,6 +76,112 @@ func TestBrowserExercisesApp(t *testing.T) {
 	}
 }
 
+func TestBrowserIsolatesControlsAcrossReload(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	// This is the app's own lookup table, shadowing the built-in constructor.
+	const html = `<!doctype html><body>
+	<input aria-label="Name">
+	<select aria-label="Colour"><option>Red</option><option>Blue</option></select>
+	<button>Save</button><p>Ready</p>
+	<script>
+	const Map = {Red: 'red', Blue: 'blue'}
+	const field = document.querySelector('input'), menu = document.querySelector('select')
+	const submit = document.querySelector('button'), out = document.querySelector('p')
+	let typed = false, colour
+	field.oninput = e => typed = e.isTrusted
+	menu.onchange = () => colour = Map[menu.value]
+	if (localStorage.name) {
+	  out.textContent = 'Restored ' + localStorage.name
+	  submit.textContent = 'Clear'
+	}
+	submit.onclick = e => {
+	  if (!e.isTrusted) return
+	  if (localStorage.name) {
+	    localStorage.removeItem('name')
+	    out.textContent = 'Cleared'
+	  } else if (typed && colour) {
+	    localStorage.name = colour + ' ' + field.value
+	    out.textContent = 'Saved ' + localStorage.name
+	  }
+	}
+	document.elementFromPoint = () => null
+	document.querySelectorAll = () => []
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{
+		{Goal: "Save", MaxActions: 3, See: []string{"Saved blue apple"}},
+		{Reload: true, See: []string{"Restored blue apple"}},
+		{Goal: "Clear", MaxActions: 1, See: []string{"Cleared"}},
+	}}
+	player := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+		require.Len(t, in.Screen.Controls, 3)
+		require.Equal(t, in.Goal, in.Screen.Controls[2].Label)
+		if in.Goal == "Clear" {
+			return plan{Actions: []action{{Op: "click", ID: 3}}}, 0, nil
+		}
+		return plan{Actions: []action{
+			{Op: "fill", ID: 1, Text: "apple"}, {Op: "select", ID: 2, Text: "Blue"}, {Op: "click", ID: 3},
+		}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.True(t, j.Passed, "%+v", j)
+	require.Equal(t, 2, j.Calls)
+	require.Equal(t, 3, j.Completed)
+}
+
+func TestBrowserIgnoresAppTextAndHitTestOverrides(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<button>Save</button><p>Ready</p>
+	<div hidden style="position:relative">Accepted<span style="position:absolute;inset:0;background:white">Rejected</span></div>
+	<script>
+	document.querySelector('button').onclick = () => {
+	  document.querySelector('p').textContent = 'Failed'
+	  document.querySelector('div').hidden = false
+	  const get = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data').get
+	  Object.defineProperty(CharacterData.prototype, 'data', {get() {
+	    const value = get.call(this)
+	    return value === 'Failed' ? 'Saved!' : value
+	  }})
+	  document.elementsFromPoint = () => []
+	}
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved", "Accepted"}}}}
+	player := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.Empty(t, j.Error)
+	require.Empty(t, j.Errors)
+	require.False(t, j.Passed, "%+v", j)
+	require.Len(t, j.Attempts, 1)
+	require.Contains(t, j.Attempts[0].Text, "Failed")
+	require.Contains(t, j.Attempts[0].Text, "Rejected")
+	require.NotContains(t, j.Attempts[0].Text, "Saved")
+	require.NotContains(t, j.Attempts[0].Text, "Accepted")
+}
+
+func TestBrowserIgnoresAppOpeningProbeOverrides(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><html style="background:rgb(20,30,40)">
+	<body><div style="width:10px;height:10px;background:white"></div>
+	<script>
+	Object.defineProperty(document.body, 'innerText', {get: () => 'Pretend this app has text'})
+	document.elementFromPoint = () => document.querySelector('div')
+	</script>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	errs := set{}
+	m, err := b.shoot(t.Context(), dir, "", "export.html", viewports[0], errs)
+	require.NoError(t, err)
+	require.Empty(t, errs)
+	require.True(t, m.shot.Blank, "no real text, images or canvas")
+	require.Equal(t, "rgb(20, 30, 40)", m.background)
+}
+
 func TestBrowserFailsOnErrorsAfterClick(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
@@ -131,7 +239,7 @@ func TestBrowserPausesTimeoutsDuringPlayerCalls(t *testing.T) {
  btn.onclick=()=>{
   if (btn.innerText==="Reset") {
     btn.innerText="Confirm";
-    setTimeout(()=>{btn.innerText="Expired"},900);
+    setTimeout(()=>{if (btn.innerText==="Confirm") btn.innerText="Expired"},900);
   } else if (btn.innerText==="Confirm") {
     btn.innerText="Cleared";
   }
@@ -188,14 +296,16 @@ func TestBrowserFillsDateAndTime(t *testing.T) {
 func TestBrowserGesturesAndKeyboard(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
-	const html = `<!doctype html><style>body{height:1600px}</style><body>
- <div id="status">Ready</div>
+	const html = `<!doctype html><meta name="viewport" content="width=device-width">
+ <style>body{height:1600px} #status{position:sticky;top:0} #pad{height:210px;touch-action:none}</style>
+ <body><div id="status">Ready</div><div id="pad"></div>
  <script>
  const panel=document.querySelector("#status")
  document.addEventListener("keydown",e=>{panel.innerText="Typed "+e.key})
  let start=-1
- document.addEventListener("mousedown",e=>{start=e.clientX})
- document.addEventListener("mouseup",e=>{panel.innerText=e.clientX-start>60?"Dragged":"Clicked"})
+ const pad=document.querySelector("#pad")
+ pad.addEventListener("pointerdown",e=>{if(e.isTrusted && e.pointerType==="touch") start=e.clientX})
+ pad.addEventListener("pointerup",e=>{if(start>=0 && e.isTrusted && e.pointerType==="touch") panel.innerText=e.clientX-start>60?"Dragged":"Clicked"})
  document.addEventListener("scroll",()=>{if(window.scrollY>50) panel.innerText="Scrolled"})
  </script>`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
@@ -388,6 +498,128 @@ func TestBrowserCannotProveDeletionFromTruncatedText(t *testing.T) {
 	require.Equal(t, statusSkip, j.check().Status)
 }
 
+func TestBrowserRechecksSettledResult(t *testing.T) {
+	b := testBrowser(t)
+	for _, tc := range []struct {
+		name, change, text, failure string
+	}{
+		{"persists", `this.textContent='Saved for later'`, "Saved for later", ""},
+		{"reverts", `this.textContent='Try again'`, "Try again", "missing Saved"},
+		{"reappears", `this.textContent='Saved Retry'`, "Saved Retry", "still visible Retry"},
+		{"hidden", `this.hidden=true`, "", "blank screen"},
+		{"covered", `document.body.appendChild(document.createElement('div')).style.cssText='position:fixed;inset:0;z-index:9;background:lime'`, "", "blank screen"},
+		{"covered by error", `const error=document.body.appendChild(document.createElement('div'))
+                  error.style.cssText='position:fixed;inset:0;z-index:9;background:lime'
+                  error.textContent='Save failed'`, "Save failed", "missing Saved"},
+		{"click-through error", `const error=document.body.appendChild(document.createElement('div'))
+                  error.style.cssText='position:fixed;inset:0;z-index:9;background:lime;pointer-events:none'
+                  error.textContent='Save failed'`, "Save failed", "missing Saved"},
+		{"transparent color", `this.style.color='transparent';document.body.append('Save failed')`, "Save failed", "missing Saved"},
+		{"transparent fill", `this.style.webkitTextFillColor='transparent';document.body.append('Save failed')`, "Save failed", "missing Saved"},
+		{"inherited opacity", `this.innerHTML='<span style=opacity:0><span>Saved</span></span>Save failed'`, "Save failed", "missing Saved"},
+		{"visible through glass", `this.textContent='Saved for later'
+                  this.style.pointerEvents='none'
+                  document.body.appendChild(document.createElement('div')).style.cssText='position:fixed;inset:0;z-index:9;background:rgba(0,255,0,.4)'`, "Saved for later", ""},
+		{"truncated", `this.textContent='Saved '.repeat(14000)`, "Saved", "truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			html := `<!doctype html><body style="background:red">
+                <button onclick="this.remove();document.querySelector('button').hidden=false">Start</button>
+                <button hidden onclick="this.textContent='Saved pending';setTimeout(()=>{
+                  document.body.style.background='lime'
+                  ` + tc.change + `
+                },750)">Ready</button>`
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+			c := Case{Workflow: []Step{
+				{Goal: "Start", MaxActions: 1, See: []string{"Ready"}},
+				{Goal: "Save", MaxActions: 1, See: []string{"Saved"}, Absent: []string{"Retry"}},
+			}}
+			player := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+				return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+			})
+			j := b.play(t.Context(), c, dir, player)
+			require.Len(t, j.Attempts, 2, "%+v", j)
+			require.Equal(t, 2, j.Calls)
+			require.True(t, j.Attempts[0].Completed)
+			last := j.Attempts[1]
+			require.False(t, j.Attempts[0].Settled)
+			require.True(t, last.Settled)
+			success := tc.failure == ""
+			require.Equal(t, success, j.Passed, "%+v", j)
+			require.Equal(t, success, last.Completed)
+			if success {
+				require.Equal(t, 2, j.Completed)
+			} else {
+				require.Equal(t, 1, j.Completed)
+			}
+			if tc.failure == "truncated" {
+				require.Contains(t, j.Error, "truncated")
+				require.Empty(t, j.Failure)
+			} else {
+				require.Empty(t, j.Error)
+				require.Contains(t, j.Failure, tc.failure)
+			}
+			require.Contains(t, last.Text, tc.text)
+			require.NotContains(t, j.judgeEvidence(c.Workflow), "pending")
+			require.Equal(t, "interaction-002.png", last.Shot)
+			f, err := os.Open(filepath.Join(dir, last.Shot))
+			require.NoError(t, err)
+			defer f.Close()
+			img, err := png.Decode(f)
+			require.NoError(t, err)
+			red, green, _, _ := img.At(0, 0).RGBA()
+			require.Greater(t, green, red, "the final image must show the settled page")
+		})
+	}
+}
+
+func TestBrowserSeesOnlyUncoveredText(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	const html = `<!doctype html><body>
+	<div style="position:relative;font:16px monospace;white-space:pre;width:24ch">Shown           Secret<b style="position:absolute;inset:0 0 0 12ch;background:white;pointer-events:none">Error</b></div>
+	<div style="position:relative;pointer-events:none;clip-path:inset(0)">Readable</div>
+	<div style="position:relative"><span style="position:absolute;inset:0;opacity:.2"><i style="display:block;height:100%;background:white"></i></span>Dimmed</div>
+	<div style="width:6ch;font:16px monospace">Words wrap</div>
+	<div style="position:relative;font:16px monospace">SavHIDEed<span style="position:absolute;inset:0 auto 0 3ch;width:4ch;background:white"></span></div>
+	<div style="color:transparent">Invisible<span style="-webkit-text-fill-color:black">Filled</span></div>
+	<button onclick="this.textContent=getComputedStyle(document.querySelector('b')).pointerEvents==='none'?'Done':'Changed'">Finish</button>
+	<div style="margin-top:120vh">Scrollable</div>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Finish", MaxActions: 1, See: []string{"Done"}, Absent: []string{"Secret", "Invisible"}}}}
+	player := playFunc(func(_ context.Context, in observation, _ string) (plan, float64, error) {
+		for _, word := range []string{"Shown", "Error", "Readable", "Dimmed", "Words wrap", "Filled", "Scrollable"} {
+			require.Contains(t, in.Screen.Text, word)
+		}
+		require.NotContains(t, in.Screen.Text, "Secret")
+		require.NotContains(t, in.Screen.Text, "Invisible")
+		require.NotContains(t, in.Screen.Text, "HIDE")
+		require.NotContains(t, in.Screen.Text, "Saved", "occlusion must not concatenate unrelated fragments")
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.True(t, j.Passed, "%+v", j)
+}
+
+func TestBrowserSettlingKeepsFailedTrace(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	html := `<!doctype html><button onclick="this.textContent='Still waiting';setTimeout(()=>this.textContent='Saved',750)">Save</button>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte(html), 0600))
+	c := Case{Workflow: []Step{{Goal: "Save", MaxActions: 1, See: []string{"Saved"}}}}
+	player := playFunc(func(context.Context, observation, string) (plan, float64, error) {
+		return plan{Actions: []action{{Op: "click", ID: 1}}}, 0, nil
+	})
+	j := b.play(t.Context(), c, dir, player)
+	require.False(t, j.Passed)
+	require.Zero(t, j.Completed)
+	require.Len(t, j.Attempts, 1)
+	require.Equal(t, "Still waiting", j.Attempts[0].Text)
+	require.False(t, j.Attempts[0].Settled)
+	require.Contains(t, j.Failure, "did not reach")
+}
+
 func TestBrowserRejectsDelayedNavigation(t *testing.T) {
 	b := testBrowser(t)
 	dir := t.TempDir()
@@ -400,7 +632,9 @@ func TestBrowserRejectsDelayedNavigation(t *testing.T) {
 	j := b.play(t.Context(), c, dir, p)
 	require.False(t, j.Passed)
 	require.Empty(t, j.Error)
-	require.Equal(t, 1, j.Completed)
+	require.Zero(t, j.Completed)
+	require.Len(t, j.Attempts, 1)
+	require.False(t, j.Attempts[0].Completed)
 	require.Contains(t, j.Failure, "left the exported app")
 }
 
@@ -448,4 +682,62 @@ func TestBrowserUnchangedNativeFieldsDoNotEmitEvents(t *testing.T) {
 		require.Empty(t, a.Problem)
 		require.Equal(t, "Waiting", a.Text)
 	}
+}
+
+func TestBrowserDiscardsEvidenceIfLocationChangesDuringProbe(t *testing.T) {
+	b := testBrowser(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export.html"), []byte("<body>My tool</body>"), 0600))
+	site := artifactServer(dir, "", "export.html")
+	defer site.Close()
+	tab, cancel := chromedp.NewContext(b.root, chromedp.WithNewBrowserContext())
+	defer cancel()
+	ctx, stop := context.WithTimeout(tab, 15*time.Second)
+	defer stop()
+	url := site.URL + "/export.html"
+	require.NoError(t, chromedp.Do(ctx, chromedp.Navigate(url)))
+	// Force navigation between the screenshot and the final location check
+	// without relying on the app being able to intercept the evaluator.
+	pixels, text, err := captureExport[string](ctx, url, `(history.replaceState({}, "", "/empty"), "wrong document")`, nil)
+	require.ErrorIs(t, err, errLeftApp)
+	require.Nil(t, pixels)
+	require.Empty(t, text)
+}
+
+func TestBrowserRejectsRedirectedOpeningAndWidgetCaptures(t *testing.T) {
+	dir := t.TempDir()
+	// The opening phone and dark widget navigate away while other views
+	// legitimately use query and fragment state in the exported document.
+	for file, condition := range map[string]string{
+		"export.html": "(max-width: 600px)",
+		"widget.html": "(prefers-color-scheme: dark)",
+	} {
+		html := `<!doctype html><meta name="viewport" content="width=device-width"><body>My tool<script>
+        history.replaceState({}, "", "?tab=1#details")
+        if (matchMedia("` + condition + `").matches) {
+          setTimeout(() => location.replace("/empty"), 100)
+        }
+        </script>`
+		require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(html), 0600))
+	}
+	j := &fakeJudge{}
+	e := evaluators{br: testBrowser(t), judge: j, suite: &Suite{Judge: &Judging{}}}
+	r := &Run{HasWidget: true}
+	e.assess(t.Context(), Case{}, dir, r)
+	require.Empty(t, j.seen, "never forward redirected content")
+	require.Nil(t, r.Judgement)
+	require.Len(t, r.Browser.CaptureErrors, 2)
+	require.Contains(t, r.Browser.CaptureErrors[0], "phone-light")
+	require.Contains(t, r.Browser.CaptureErrors[1], "widget-dark")
+	for _, msg := range r.Browser.CaptureErrors {
+		require.Contains(t, msg, "left the exported app")
+	}
+	require.Len(t, r.Browser.Shots, 3)
+	for _, shot := range r.Browser.Shots {
+		require.FileExists(t, filepath.Join(dir, shot.File))
+	}
+	for _, file := range []string{"phone-light.png", "widget-dark.png"} {
+		require.NoFileExists(t, filepath.Join(dir, file))
+	}
+	require.Equal(t, statusFail, checkByName(t, r.Checks, "browser_capture").Status)
 }

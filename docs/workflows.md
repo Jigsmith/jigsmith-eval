@@ -130,31 +130,46 @@ Put the following in `cases/books.yaml`.
 
 ## What is measured
 
-The player starts in a fresh browser context at 390 × 844 CSS pixels after
-generation and follow-ups finish. A seeded case receives the supplied saved
-state once before the export opens. Normal reloads reuse the same origin and
-storage. Other runs get separate contexts. No player action accepts a CSS
-selector, script, URL, filesystem path or direct storage edit.
+Each workflow starts in a fresh browser context after generation and
+follow-ups finish. Chromium uses the same 390 × 844 portrait phone and 2×
+pixel density as the phone opening render. The player gets a 390 × 844
+screenshot. A seeded case receives the supplied saved state once before
+the export opens. Normal reloads reuse the same origin and storage. Other
+runs get separate contexts. No player action accepts a CSS selector, script,
+URL, filesystem path or direct storage edit.
 
-The player can click a numbered control or a screenshot position, fill,
+The player can tap a numbered control or a screenshot position, fill,
 select, press a key, scroll, drag or wait. Control actions check the current
-label, role, visibility and hit target. The browser receives mouse and
-keyboard events. Native select and picker fields use the visible form control's
-value and emit input and change events only for a changed selection.
-Pickers reject values outside the field's minimum, maximum and step.
+label, role, visibility and hit target. The `click` operation sends a touch
+tap, including when focusing a text field. Chromium dispatches compatible
+clicks for ordinary buttons. Drags use touch gestures. The `scroll` operation
+uses a wheel event at the center of the phone because Chromium can stall
+on touch scrolling while its virtual clock is paused. This tests scrolling
+but does not exercise touch-only swipe handlers. Use `drag` for those.
+Keyboard input uses Chromium's keyboard events. The emulator cannot
+reproduce every device or mobile keyboard behavior.
+
+Native select and picker fields use the visible form control's value and
+emit input and change events only for a changed selection. Pickers reject
+values outside the field's minimum, maximum and step.
 Chromium accepts native dialogs automatically. The player cannot inspect the
 source or use the generator's tools.
 Chromium's virtual clock pauses during model calls so slow inference does
 not consume a timed confirmation. A normal action advances it by 350 ms.
-A wait adds 600 ms. After the final screenshot Chromium advances one more
-second to catch delayed exceptions. The harness reads the remaining console
-messages before closing the tab. Errors later than this window can still go
-undetected. The workflow has a separate ten-minute wall-clock limit.
+A wait adds 600 ms. After the final action Chromium advances one more
+second. The verifier checks a successful final step again and saves the
+settled screenshot and text on the last action. A disappearing result,
+a blank screen or a delayed navigation can revoke that step. The harness
+reads the remaining console messages before closing the tab. Errors later
+than this window can still go undetected. The workflow has a separate
+ten-minute wall-clock limit.
 
 The verifier uses rendered DOM text, including scrollable content. It
 excludes hidden fields, clipped text fragments, offscreen fixed elements,
-chooser options and editable text. Hidden and disabled native options
-cannot be selected.
+chooser options, editable text and transparent text. It checks whether a
+solid overlay covers the text in the viewport. Text behind complex images
+or pseudo-elements and low contrast can still fool this check. Hidden and
+disabled native options cannot be selected.
 The verifier marks the evaluation incomplete if the screen text exceeds
 64,000 UTF-16 code units. The shorter text excerpt sent to the player has
 a separate 6,000-byte limit. Results drawn only on a canvas or inside an
@@ -198,10 +213,12 @@ save to verify that the functional check catches it.
 
 In `evolve`, a failed workflow or app runtime error on a workflow case earns zero
 for that trial. A challenger that fails any required workflow cannot breed,
-enter the held-out comparison or be recommended. If an entire generation
+enter the held-out comparison or be nominated. If an entire generation
 has no eligible challengers, another generation starts from the guidance pool.
 When this happens in the last training round the holdout stays unused.
 Inspect the report or resume with more generations. Missing evaluation
 evidence, including an unsuccessful screenshot capture, invalidates the round.
 Start with a small set of calibrated tasks and reserve separate cases for
-validation.
+validation. The [promotion library](../evals/reserved/cases) is separate from
+both partitions. The CLI keeps its IDs and requests out of ordinary runs and
+searches. [Promotion](promotion.md) runs that entire library on the frozen pair.

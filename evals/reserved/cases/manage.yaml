@@ -1,0 +1,263 @@
+- id: reserved-cloakroom
+  prompt: |
+    Build a cloakroom register, initially empty. I check in a coat by entering
+    its ticket code and a description. Each saved row shows the code followed
+    by the description. Show a count labeled On rack. Let me correct a saved
+    description and check out a ticket to remove its row. Keep the register
+    between visits.
+  requirements:
+    - Checking in a ticket adds a row and updates the count.
+    - A correction survives a reload without creating another ticket.
+    - Checking out removes only the selected ticket.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Check in ticket V17 with the description "Amber raincoat".
+      see: ['(?i)\bon\s+rack[\s:=]+1\b', '(?i)\bV17[\s:·|—–-]+amber\s+raincoat\b']
+    - goal: Check in ticket V71 with the description "Green blazer".
+      see:
+        - '(?i)\bon\s+rack[\s:=]+2\b'
+        - '(?i)\bV17[\s:·|—–-]+amber\s+raincoat\b'
+        - '(?i)\bV71[\s:·|—–-]+green\s+blazer\b'
+    - goal: Correct the description of ticket V17 to "Amber raincoat with a blue lining" and save.
+      max_actions: 8
+      see: &corrected
+        - '(?i)\bon\s+rack[\s:=]+2\b'
+        - '(?i)\bV17[\s:·|—–-]+amber\s+raincoat\s+with\s+a\s+blue\s+lining\b'
+        - '(?i)\bV71[\s:·|—–-]+green\s+blazer\b'
+    - reload: true
+      see: *corrected
+    - goal: Check out ticket V71.
+      see:
+        - '(?i)\bon\s+rack[\s:=]+1\b'
+        - '(?i)\bV17[\s:·|—–-]+amber\s+raincoat\s+with\s+a\s+blue\s+lining\b'
+      absent: ['(?i)\bV71[\s:·|—–-]+green\s+blazer\b']
+
+- id: reserved-radio-queue
+  prompt: |
+    Make a radio producer's cue board. I queue segment titles, starting empty.
+    The first segment goes straight on air. Display the current title under
+    On air and the following title under Up next, or None if there isn't one.
+    Give me a button to advance to the next segment and another to undo an
+    accidental advance. Keep my position between visits. This is a text board
+    with no audio playback.
+  requirements:
+    - Queueing a second segment leaves the current one on air.
+    - Advancing and undoing update both displays.
+    - The current position and queue survive a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Queue a segment called "Harbour voices".
+      see: ['(?i)\bon\s+air[\s:–—-]+harbour\s+voices\b', '(?i)\bup\s+next[\s:–—-]+none\b']
+    - goal: Queue "After the night market" next.
+      see: &twoSegments
+        - '(?i)\bon\s+air[\s:–—-]+harbour\s+voices\b'
+        - '(?i)\bup\s+next[\s:–—-]+after\s+the\s+night\s+market\b'
+    - goal: Advance to the next segment.
+      see:
+        - '(?i)\bon\s+air[\s:–—-]+after\s+the\s+night\s+market\b'
+        - '(?i)\bup\s+next[\s:–—-]+none\b'
+    - goal: Undo that advance.
+      see: *twoSegments
+    - reload: true
+      see: *twoSegments
+
+- id: reserved-bird-survey
+  prompt: |
+    I count birds with one hand on my phone. Give me counters for Kestrel,
+    Skylark and Starling, starting at zero. Show each species name followed
+    directly by its count, with large increment and decrement buttons nearby.
+    Display a combined Total. Keep the counts between visits.
+  requirements:
+    - Taps change only the chosen species and the combined count.
+    - The separate species counts are still readable after a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Record three Skylarks.
+      see:
+        - '(?i)\bskylarks?[\s:]+3\b'
+        - '(?i)\btotal[\s:]+3\b'
+    - goal: Record two Starlings as well.
+      see: &fiveBirds
+        - '(?i)\bkestrels?[\s:]+0\b'
+        - '(?i)\bskylarks?[\s:]+3\b'
+        - '(?i)\bstarlings?[\s:]+2\b'
+        - '(?i)\btotal[\s:]+5\b'
+    - reload: true
+      see: *fiveBirds
+    - goal: Correct a double count by subtracting one Skylark.
+      see:
+        - '(?i)\bkestrels?[\s:]+0\b'
+        - '(?i)\bskylarks?[\s:]+2\b'
+        - '(?i)\bstarlings?[\s:]+2\b'
+        - '(?i)\btotal[\s:]+4\b'
+
+- id: reserved-dinner-replies
+  prompt: |
+    Make an empty dinner invitation list. For each invitation I save a household
+    name and party size. Replies start as Pending and I can change them to
+    Yes or No. Show each name immediately followed by its reply as plain text.
+    Show the number of saved households under Invitations and count people
+    who said Yes under Seats needed. Remember the list and replies next time.
+  requirements:
+    - A household has its own reply and party size.
+    - The seat count includes only accepted parties and responds to corrections.
+    - Saved replies and totals survive a reload.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Save an invitation for "Rivers" with a party size of 4.
+      see:
+        - '(?i)\binvitations[\s:]+1\b'
+        - '(?i)\brivers[\s:·|—–-]+pending\b'
+        - '(?i)\bseats\s+needed[\s:]+0\b'
+    - goal: Save a second invitation for "Rivera" with a party size of 3.
+      see:
+        - '(?i)\binvitations[\s:]+2\b'
+        - '(?i)\brivers[\s:·|—–-]+pending\b'
+        - '(?i)\brivera[\s:·|—–-]+pending\b'
+        - '(?i)\bseats\s+needed[\s:]+0\b'
+    - goal: Set the reply from Rivers to Yes.
+      see:
+        - '(?i)\brivers[\s:·|—–-]+yes\b'
+        - '(?i)\brivera[\s:·|—–-]+pending\b'
+        - '(?i)\bseats\s+needed[\s:]+4\b'
+    - goal: Set the reply from Rivera to Yes too.
+      see:
+        - '(?i)\brivers[\s:·|—–-]+yes\b'
+        - '(?i)\brivera[\s:·|—–-]+yes\b'
+        - '(?i)\bseats\s+needed[\s:]+7\b'
+    - goal: Rivers can no longer come. Change only their reply to No.
+      see: &replies
+        - '(?i)\brivers[\s:·|—–-]+no\b'
+        - '(?i)\brivera[\s:·|—–-]+yes\b'
+        - '(?i)\bseats\s+needed[\s:]+3\b'
+    - reload: true
+      see: *replies
+
+- id: reserved-market-sales
+  prompt: |
+    I sell crafts at a market. Build a simple list where I enter the product
+    name, units sold and price per unit in dollars. Save each sale as a row
+    with its name followed by its line total. Show Revenue for all rows in
+    dollars and cents. Start empty and keep my sales between visits.
+  followups:
+    - Let me edit the quantity of a saved sale and recalculate both totals.
+  requirements:
+    - The line totals multiply price by units and add up to revenue.
+    - A correction updates an existing sale and preserves the other rows.
+    - Corrected sales persist.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Save a sale of 7 "Star magnets" at $2.25 each.
+      max_actions: 8
+      see:
+        - '(?i)\bstar\s+magnets[\s:·|—–-]+\$?\s*15\.75\b'
+        - '(?i)\brevenue[\s:=]+\$?\s*15\.75\b'
+    - goal: Add a sale of 3 "Glazed bowls" at $8.40 each.
+      max_actions: 8
+      see:
+        - '(?i)\bstar\s+magnets[\s:·|—–-]+\$?\s*15\.75\b'
+        - '(?i)\bglazed\s+bowls[\s:·|—–-]+\$?\s*25\.20\b'
+        - '(?i)\brevenue[\s:=]+\$?\s*40\.95\b'
+    - goal: Edit the Star magnets sale to 5 units and save it.
+      max_actions: 8
+      see: &sales
+        - '(?i)\bstar\s+magnets[\s:·|—–-]+\$?\s*11\.25\b'
+        - '(?i)\bglazed\s+bowls[\s:·|—–-]+\$?\s*25\.20\b'
+        - '(?i)\brevenue[\s:=]+\$?\s*36\.45\b'
+      absent: ['(?i)\bstar\s+magnets[\s:·|—–-]+\$?\s*15\.75\b']
+    - reload: true
+      see: *sales
+      absent: ['(?i)\bstar\s+magnets[\s:·|—–-]+\$?\s*15\.75\b']
+
+- id: reserved-rehearsal-rooms
+  prompt: |
+    Build a rehearsal room finder for our venue. The Copper Studio has a piano
+    and mirrors. The Juniper Hall has a piano only. The Glass Loft has mirrors
+    only. The Birch Annex has neither. Show all four room cards initially.
+    Let me require a piano and mirrors independently and show only rooms that
+    meet every active requirement. Display the number of results as Matches
+    and give me a clear filters button.
+  requirements:
+    - Each filter narrows the list to rooms with that feature.
+    - Combined filters require both features.
+    - Clearing restores every room and the count.
+  expect: {bar: any}
+  workflow:
+    - goal: Require a piano.
+      see: ['(?i)\bmatches[\s:]+2\b', '(?i)copper\s+studio', '(?i)juniper\s+hall']
+      absent: ['(?i)glass\s+loft', '(?i)birch\s+annex']
+    - goal: Keep the piano requirement and also require mirrors.
+      see: ['(?i)\bmatches[\s:]+1\b', '(?i)copper\s+studio']
+      absent: ['(?i)juniper\s+hall', '(?i)glass\s+loft', '(?i)birch\s+annex']
+    - goal: Remove the piano requirement while keeping mirrors.
+      see: ['(?i)\bmatches[\s:]+2\b', '(?i)copper\s+studio', '(?i)glass\s+loft']
+      absent: ['(?i)juniper\s+hall', '(?i)birch\s+annex']
+    - goal: Clear all filters.
+      see:
+        - '(?i)\bmatches[\s:]+4\b'
+        - '(?i)copper\s+studio'
+        - '(?i)juniper\s+hall'
+        - '(?i)glass\s+loft'
+        - '(?i)birch\s+annex'
+
+- id: reserved-photo-picks
+  prompt: |
+    Make an empty photo selection log using filenames only. I add a filename, then
+    mark each shot as Keep or Skip. Every entry starts as Unrated. Print the
+    filename and current rating together, followed by the controls. Count
+    unreviewed shots under Remaining. Keep my choices between visits.
+  followups:
+    - Add a view for the remaining unrated shots, with a way back to all shots.
+  requirements:
+    - Each photo can be rated independently.
+    - The unrated view shows just the outstanding shots.
+    - Returning to all shots and reloading preserve the ratings.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Add the filename "shore-017.jpg".
+      see: ['(?i)\bshore-017\.jpg[\s:·|—–-]+unrated\b', '(?i)\bremaining[\s:]+1\b']
+    - goal: Add the filename "shore-071.jpg".
+      see:
+        - '(?i)\bshore-017\.jpg[\s:·|—–-]+unrated\b'
+        - '(?i)\bshore-071\.jpg[\s:·|—–-]+unrated\b'
+        - '(?i)\bremaining[\s:]+2\b'
+    - goal: Mark shore-071.jpg as Keep.
+      see: &picked
+        - '(?i)\bshore-017\.jpg[\s:·|—–-]+unrated\b'
+        - '(?i)\bshore-071\.jpg[\s:·|—–-]+keep\b'
+        - '(?i)\bremaining[\s:]+1\b'
+    - goal: Show only unrated shots.
+      see: ['(?i)\bshore-017\.jpg[\s:·|—–-]+unrated\b', '(?i)\bremaining[\s:]+1\b']
+      absent: ['(?i)\bshore-071\.jpg\b']
+    - goal: Return to the full list.
+      see: *picked
+    - reload: true
+      see: *picked
+
+- id: reserved-desk-drawers
+  prompt: |
+    I keep stationery in three drawers called Top, Middle and Bottom. Make
+    a tiny label maker for my desk. Save one text label per drawer. Display
+    all drawer names followed by their saved labels as plain text, starting
+    with Empty. I need to swap the contents of any two drawers in one move
+    and keep the new arrangement between visits.
+  requirements:
+    - Labels can be set independently without hiding other drawers.
+    - Swapping exchanges the two chosen labels and leaves the third intact.
+    - The rearrangement is saved.
+  expect: {bar: any, persistence: true}
+  workflow:
+    - goal: Save "Graph paper" in the Top drawer.
+      see: ['(?i)\btop[\s:·|—–-]+graph\s+paper\b', '(?i)\bbottom[\s:·|—–-]+empty\b']
+    - goal: Save "Archive labels" in the Bottom drawer.
+      see:
+        - '(?i)\btop[\s:·|—–-]+graph\s+paper\b'
+        - '(?i)\bmiddle[\s:·|—–-]+empty\b'
+        - '(?i)\bbottom[\s:·|—–-]+archive\s+labels\b'
+    - goal: Swap Top and Bottom using the swap feature.
+      see: &swapped
+        - '(?i)\btop[\s:·|—–-]+archive\s+labels\b'
+        - '(?i)\bmiddle[\s:·|—–-]+empty\b'
+        - '(?i)\bbottom[\s:·|—–-]+graph\s+paper\b'
+    - reload: true
+      see: *swapped

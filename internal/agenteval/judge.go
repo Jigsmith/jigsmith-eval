@@ -167,12 +167,22 @@ func workflowRubric(base string) string {
 	return base + "\n\n" + interactionRubric
 }
 
-// text runs a single isolated, tool-free model call.
+// Only the visual panel needs to verify the identity Pi reports. Keep the
+// original text and cost interface for the player, builder judge and mutator.
 func (p piCall) text(ctx context.Context, message string, files []string) (string, float64, error) {
+	reply, err := p.invoke(ctx, message, files)
+	if err != nil {
+		return "", reply.cost, err
+	}
+	return reply.text, reply.cost, nil
+}
+
+// invoke runs a single isolated, tool-free model call.
+func (p piCall) invoke(ctx context.Context, message string, files []string) (piReply, error) {
 	cfg := p.cfg
 	home, err := os.MkdirTemp("", "exhibit-eval-pi-*")
 	if err != nil {
-		return "", 0, err
+		return piReply{}, err
 	}
 	defer func() { _ = os.RemoveAll(home) }()
 
@@ -205,14 +215,14 @@ func (p piCall) text(ctx context.Context, message string, files []string) (strin
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
 
-	text, cost, providerErr := lastAssistantText(stdout.Bytes())
-	if providerErr != "" {
-		return "", cost, fmt.Errorf("provider error: %s", providerErr)
+	reply := lastAssistantReply(stdout.Bytes())
+	if reply.providerErr != "" {
+		return reply, fmt.Errorf("provider error: %s", reply.providerErr)
 	}
-	if runErr != nil && text == "" {
-		return "", cost, fmt.Errorf("%w: %s", runErr, firstLine(stderr.String()))
+	if runErr != nil {
+		return reply, fmt.Errorf("%w: %s", runErr, firstLine(stderr.String()))
 	}
-	return text, cost, nil
+	return reply, nil
 }
 
 func judgeMessage(in judgeInput) string {
@@ -262,9 +272,15 @@ func judgeMessage(in judgeInput) string {
 	return b.String()
 }
 
-// lastAssistantText reads Pi's JSON event stream for the final assistant
-// message's text, the total cost, and a provider error if the call failed.
-func lastAssistantText(stream []byte) (text string, cost float64, providerErr string) {
+type piReply struct {
+	text, providerErr string
+	cost              float64
+	provider, model   json.RawMessage
+}
+
+// Keep the provenance of the actual text used, excluding earlier attempts,
+// tool responses and user messages. The cost includes every assistant turn.
+func lastAssistantReply(stream []byte) (reply piReply) {
 	sc := bufio.NewScanner(bytes.NewReader(stream))
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -272,6 +288,8 @@ func lastAssistantText(stream []byte) (text string, cost float64, providerErr st
 			Type    string `json:"type"`
 			Message struct {
 				Role         string          `json:"role"`
+				Provider     json.RawMessage `json:"provider"`
+				Model        json.RawMessage `json:"model"`
 				StopReason   string          `json:"stopReason"`
 				ErrorMessage string          `json:"errorMessage"`
 				Content      json.RawMessage `json:"content"`
@@ -285,16 +303,20 @@ func lastAssistantText(stream []byte) (text string, cost float64, providerErr st
 		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type != "message_end" || ev.Message.Role != "assistant" {
 			continue
 		}
-		cost += ev.Message.Usage.Cost.Total
-		if ev.Message.StopReason == "error" {
-			providerErr = ev.Message.ErrorMessage
+		reply.cost += ev.Message.Usage.Cost.Total
+		if failure := assistantFailure(ev.Message.StopReason, ev.Message.ErrorMessage); failure != "" {
+			reply = piReply{providerErr: failure, cost: reply.cost}
 			continue
 		}
 		if t := contentText(ev.Message.Content); strings.TrimSpace(t) != "" {
-			text, providerErr = t, ""
+			reply.text, reply.providerErr = t, ""
+			reply.provider, reply.model = ev.Message.Provider, ev.Message.Model
 		}
 	}
-	return text, cost, providerErr
+	if err := sc.Err(); err != nil {
+		return piReply{providerErr: err.Error(), cost: reply.cost}
+	}
+	return reply
 }
 
 // parseJudgement reads the judge's JSON reply into out. The object is taken

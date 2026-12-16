@@ -36,6 +36,8 @@ type Run struct {
 	// Error is set when the conversation could not complete: the agent never
 	// settled, a provider refused, or nothing was saved.
 	Error string `json:"error,omitempty"`
+	// Retryable marks an infrastructure failure before any observed builder action.
+	Retryable bool `json:"retryable,omitempty"`
 
 	ArtifactID string `json:"artifact_id,omitempty"`
 	Title      string `json:"title,omitempty"`
@@ -66,6 +68,17 @@ type Process struct {
 	// after a successful save of the same thing, which the role prompt asks
 	// the agent not to do.
 	RereadsAfterSave int `json:"rereads_after_save"`
+
+	// ToolCalls counts started attempts, including nested calls from codemode.
+	// UnstartedToolCalls counts assistant requests without a matching start.
+	// CancelledToolCalls records nested requests cancelled before execution.
+	UnstartedToolCalls map[string]int `json:"unstarted_tool_calls,omitempty"`
+	CancelledToolCalls map[string]int `json:"cancelled_tool_calls,omitempty"`
+
+	// ActionEvents counts Exhibit notifications such as committed saves
+	// and agent_settled. Malformed or unpaired calls invalidate the trace.
+	ActionEvents      map[string]int `json:"action_events,omitempty"`
+	IncompleteActions bool           `json:"incomplete_actions,omitempty"`
 }
 
 // Check is one deterministic pass/fail judgement about an artifact.

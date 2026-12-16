@@ -158,7 +158,8 @@ func TestWorkflowSelectionProtectsHoldout(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, 2, calls)
-			require.Equal(t, fail == "holdout", h.Recommendation == "control")
+			require.Equal(t, fail == "holdout", h.Nominee == "control")
+			require.Equal(t, "control", h.Recommendation)
 		})
 	}
 }

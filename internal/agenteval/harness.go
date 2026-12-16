@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// The adapter receives the file contents without terminal newlines.
+func fileRole(contents string) string { return strings.TrimRight(contents, "\n") }
+
 // variantRolePrompt is the role prompt override a variant asks for, or "" for
 // Exhibit's default.
 func variantRolePrompt(s *Suite, v Variant, defaultRole string) (string, error) {
@@ -24,7 +27,7 @@ func variantRolePrompt(s *Suite, v Variant, defaultRole string) (string, error) 
 		if err != nil {
 			return "", fmt.Errorf("variant %q: %w", v.Name, err)
 		}
-		role = strings.TrimRight(string(b), "\n")
+		role = fileRole(string(b))
 	}
 	if extra := v.SystemPromptAppend; extra != "" {
 		if path, ok := strings.CutPrefix(extra, "@"); ok {
@@ -52,12 +55,42 @@ type conversation struct {
 	Reply      string
 	Process    Process
 	Events     [][]byte
+	checkpoint *builderCheckpoint
 }
+
+const builderInterrupted = "builder interrupted after activity"
+
+// Persist the latest promotion evidence before waiting for another event,
+// asking a question, sending a follow-up, or reading the artifact back.
+// A provider outage before any work remains eligible for a retry.
+type builderCheckpoint struct {
+	path    string
+	pending Run
+}
+
+func (b *builderCheckpoint) observe(conv *conversation, tracker *eventTracker, event string) error {
+	if b == nil || event == "message_update" || event == "tool_execution_update" {
+		return nil
+	}
+	r := &b.pending
+	r.Process, r.Reply, r.ArtifactID = conv.Process, tracker.lastReply, conv.ArtifactID
+	settled := event == "agent_settled" && tracker.providerError == ""
+	if !settled && unstartedBuild(r) {
+		return nil
+	}
+	r.Duration = time.Since(r.StartedAt).Seconds()
+	r.Error = builderInterrupted
+	return atomicJSON(b.path, r)
+}
+
+// A failed request or provider error can be retried during promotion only
+// when there is no observed builder activity to discard.
+var errBuilderUnavailable = errors.New("builder unavailable")
 
 // converse runs one case: a session in create mode (or on the seeded
 // artifact), the prompt, each follow-up after the previous turn settles, then
 // the saved artifact read back through the API.
-func (h *harness) converse(ctx context.Context, c Case) (*conversation, error) {
+func (h *harness) converse(ctx context.Context, c Case, checkpoint *builderCheckpoint) (*conversation, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout.Duration)
 	defer cancel()
 
@@ -99,13 +132,13 @@ func (h *harness) converse(ctx context.Context, c Case) (*conversation, error) {
 	}
 	events := bufio.NewScanner(resp.Body)
 	events.Buffer(make([]byte, 64<<10), 64<<20)
-	conv := &conversation{ArtifactID: created.ArtifactID, Process: Process{ToolCalls: map[string]int{}}}
+	conv := &conversation{ArtifactID: created.ArtifactID, checkpoint: checkpoint}
 	tracker := newEventTracker(&conv.Process)
 	var convErr error
 	for i, message := range append([]string{c.Prompt}, c.Followups...) {
 		if err := h.call(ctx, "POST", "/api/agent/sessions/"+created.ID+"/prompt",
 			map[string]any{"message": message}, nil); err != nil {
-			convErr = fmt.Errorf("send message %d: %w", i+1, err)
+			convErr = fmt.Errorf("%w: send message %d: %w", errBuilderUnavailable, i+1, err)
 			break
 		}
 		if err := h.awaitSettle(ctx, path, events, c, conv, tracker); err != nil {
@@ -173,12 +206,16 @@ func (h *harness) awaitSettle(ctx context.Context, path string, events *bufio.Sc
 			conv.Events = append(conv.Events, bytes.Clone(data))
 		}
 		ev := tracker.observe(data)
-		switch ev.Type {
-		case "exhibit_artifact_saved":
+		if ev.Type == "exhibit_artifact_saved" {
 			conv.ArtifactID = ev.ArtifactID
+		}
+		if err := conv.checkpoint.observe(conv, tracker, ev.Type); err != nil {
+			return fmt.Errorf("checkpoint builder activity: %w", err)
+		}
+		switch ev.Type {
 		case "agent_settled":
 			if tracker.providerError != "" {
-				return fmt.Errorf("provider error: %s", tracker.providerError)
+				return fmt.Errorf("%w: provider error: %s", errBuilderUnavailable, tracker.providerError)
 			}
 			return nil
 		case "exhibit_stream_gap", "exhibit_session_closed":
@@ -204,9 +241,9 @@ func (h *harness) awaitSettle(ctx context.Context, path string, events *bufio.Sc
 		return ctx.Err()
 	}
 	if err := events.Err(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errBuilderUnavailable, err)
 	}
-	return errors.New("the event stream closed before the turn settled")
+	return fmt.Errorf("%w: the event stream closed before the turn settled", errBuilderUnavailable)
 }
 
 // readArtifact reads what was saved through the same API a browser uses.

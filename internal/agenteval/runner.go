@@ -40,14 +40,22 @@ type Options struct {
 	Log io.Writer
 
 	// Tests can supply offline substitutes for the model calls.
-	judge  judge
-	player navigator
+	judge     judge
+	player    navigator
+	promotion *promotionRun
 }
 
 // RunSuite executes every (variant, case, repetition) of the suite and writes the
 // results. Setup and storage errors fail the suite. A conversation failure
 // is recorded in its Run so other conversations can continue.
 func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
+	if err := rejectReserved(s.Cases, s.Defaults.QuestionReply); err != nil {
+		return nil, err
+	}
+	return runSuite(ctx, s, opt)
+}
+
+func runSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	if opt.Env == nil {
 		opt.Env = os.Getenv
 	}
@@ -94,7 +102,14 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	}
 	defer func() { _ = serverLog.Close() }()
 	workDir := filepath.Join(outDir, ".work")
-	if err := os.Mkdir(workDir, 0700); err != nil {
+	if opt.promotion != nil {
+		// A killed comparison may leave its private server directories.
+		// Resume from the recorded files without opening those databases.
+		workDir, err = os.MkdirTemp(outDir, ".work-")
+	} else {
+		err = os.Mkdir(workDir, 0700)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if !opt.KeepWork {
@@ -113,12 +128,15 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 			h.close()
 		}
 	}()
-	for _, v := range s.Variants {
+	for i, v := range s.Variants {
 		h, err := newHarness(ctx, opt, workDir, serverLog, s, v)
 		if err != nil {
 			return nil, err
 		}
 		harnesses[v.Name] = h
+		if opt.promotion != nil && h.systemPrompt != opt.promotion.prompts[i] {
+			return nil, fmt.Errorf("adapter changed the frozen %s system prompt", v.Name)
+		}
 		res.Variants = append(res.Variants, VariantRecord{Variant: v, SystemPrompt: h.systemPrompt})
 	}
 
@@ -155,7 +173,7 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 		}
 	}
 
-	grading := evaluators{br, player, j, s}
+	grading := evaluators{br, player, j, s, opt.promotion}
 	type job struct {
 		v   Variant
 		c   Case
@@ -164,8 +182,13 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	var jobs []job
 	// Interleave variants so a run stopped early still compares them evenly.
 	for rep := 1; rep <= reps; rep++ {
-		for _, c := range s.Cases {
-			for _, v := range s.Variants {
+		for i, c := range s.Cases {
+			variants := s.Variants
+			if opt.promotion != nil && (i+rep)%2 == 0 {
+				// Balance which role starts first over the reserved tasks.
+				variants = []Variant{s.Variants[1], s.Variants[0]}
+			}
+			for _, v := range variants {
 				jobs = append(jobs, job{v, c, rep})
 			}
 		}
@@ -176,6 +199,8 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 	runs := make([]*Run, len(jobs))
 	writeErrors := make([]error, len(jobs))
 	queue := make(chan int)
+	scheduling, stop := context.WithCancel(ctx)
+	defer stop()
 	var wg sync.WaitGroup
 	var logMu sync.Mutex
 	done := 0
@@ -184,15 +209,29 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 		go func() {
 			defer wg.Done()
 			for i := range queue {
+				if scheduling.Err() != nil {
+					return
+				}
 				jb := jobs[i]
 				r, err := grading.runOne(ctx, harnesses[jb.v.Name], jb.c, jb.rep, outDir)
 				if err != nil {
 					r.Error = err.Error()
 					writeErrors[i] = err
+				} else if opt.promotion != nil && r.Error != "" {
+					if r.Retryable {
+						writeErrors[i] = fmt.Errorf("%s: builder unavailable before first action. Retry with -resume: %s", r.Dir, r.Error)
+					} else {
+						writeErrors[i] = &failedBuild{r.Dir}
+					}
 				} else if r.Browser != nil && len(r.Browser.CaptureErrors) > 0 {
 					writeErrors[i] = fmt.Errorf("%s/%s: incomplete browser evidence: %s", r.Variant, r.Case, strings.Join(r.Browser.CaptureErrors, " | "))
 				} else if r.Journey != nil && r.Journey.Error != "" {
 					writeErrors[i] = fmt.Errorf("%s/%s: workflow evaluation failed: %s", r.Variant, r.Case, r.Journey.Error)
+				}
+				if opt.promotion != nil && writeErrors[i] != nil {
+					// Finish in-flight trials but avoid paying for more builds
+					// while a required measurement is unavailable.
+					stop()
 				}
 				runs[i] = r
 				logMu.Lock()
@@ -202,11 +241,13 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 			}
 		}()
 	}
+enqueue:
 	for i := range jobs {
-		if ctx.Err() != nil {
-			break
+		select {
+		case <-scheduling.Done():
+			break enqueue
+		case queue <- i:
 		}
-		queue <- i
 	}
 	close(queue)
 	wg.Wait()
@@ -220,69 +261,107 @@ func RunSuite(ctx context.Context, s *Suite, opt Options) (*Results, error) {
 }
 
 type evaluators struct {
-	br     *browser
-	player navigator
-	judge  judge
-	suite  *Suite
+	br        *browser
+	player    navigator
+	judge     judge
+	suite     *Suite
+	promotion *promotionRun
 }
 
 // runOne runs and scores one conversation, writing its files as it goes.
-func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, outDir string) (r *Run, writeErr error) {
+func (e evaluators) runOne(ctx context.Context, h *harness, c Case, rep int, outDir string) (*Run, error) {
 	rel := filepath.Join("runs", h.variant.Name, c.ID, fmt.Sprintf("r%d", rep))
 	dir := filepath.Join(outDir, rel)
-	r = &Run{Variant: h.variant.Name, Case: c.ID, Repetition: rep, Dir: filepath.ToSlash(rel), StartedAt: time.Now().UTC()}
+	r := &Run{Variant: h.variant.Name, Case: c.ID, Repetition: rep, Dir: filepath.ToSlash(rel), StartedAt: time.Now().UTC()}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return r, err
 	}
-	defer func() {
-		if writeErr == nil {
-			writeErr = writeJSON(filepath.Join(dir, "run.json"), r)
+	if e.promotion != nil && e.promotion.resume {
+		done, err := e.resumeTrial(ctx, c, outDir, r)
+		if done || err != nil {
+			return r, err
 		}
-	}()
-
+	}
+	runPath := filepath.Join(dir, "run.json")
 	if len(c.Workflow) > 0 {
 		r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Failure: "no artifact to exercise"}
 	}
-	conv, err := h.converse(ctx, c)
+	var checkpoint *builderCheckpoint
+	if e.promotion != nil {
+		checkpoint = &builderCheckpoint{path: runPath, pending: *r}
+	}
+	conv, err := h.converse(ctx, c, checkpoint)
 	r.Duration = time.Since(r.StartedAt).Seconds()
 	if conv != nil {
 		r.Process, r.Reply = conv.Process, conv.Reply
-		if writeErr := writeConversation(dir, conv); writeErr != nil {
-			return r, writeErr
-		}
+		r.ArtifactID, r.Title, r.SourceSize, r.HasWidget = conv.ArtifactID, conv.Title, len(conv.Source), conv.Widget != ""
 	}
 	if err != nil {
 		r.Error = err.Error()
-		if conv == nil || conv.Source == "" {
-			return r, nil
+		if e.promotion != nil {
+			r.Retryable = checkpoint.pending.Error == "" && unstartedBuild(r) &&
+				(conv == nil || errors.Is(err, errBuilderUnavailable) || errors.Is(err, context.Canceled))
+			// Even a failed follow-up may leave a working app. Commit the
+			// failure first. Never assess or reroll that partial result.
+			if err := atomicJSON(runPath, r); err != nil || conv == nil {
+				return r, err
+			}
+			return r, writeConversation(dir, conv)
 		}
 	}
-	r.ArtifactID, r.Title, r.SourceSize, r.HasWidget = conv.ArtifactID, conv.Title, len(conv.Source), conv.Widget != ""
+	if conv != nil {
+		if err := writeConversation(dir, conv); err != nil {
+			return r, err
+		}
+	}
+	if conv == nil || conv.Source == "" {
+		return r, atomicJSON(runPath, r)
+	}
 
 	r.Checks = runChecks(c, conv)
 	r.Consistency = measureConsistency(parseDocument(conv.Source))
-	e.assess(ctx, c, outDir, r)
-	return r, nil
+	if e.promotion != nil {
+		if err := saveBuild(dir, r); err != nil {
+			return r, err
+		}
+	}
+	if err := e.assess(ctx, c, outDir, r); err != nil {
+		return r, err
+	}
+	return r, atomicJSON(runPath, r)
 }
 
 // assess grades the saved export in the browser before asking the judge.
-func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
+func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) error {
 	br, j, judging := e.br, e.judge, e.suite.Judge
 	dir := filepath.Join(outDir, r.Dir)
 	var shots []string
 	if br != nil {
-		r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
+		if e.promotion != nil {
+			br = br.checkpointTrial(dir, c, r)
+		}
+		if r.Browser == nil || len(r.Browser.CaptureErrors) != 0 {
+			before := r.Browser
+			r.Browser = br.render(ctx, outDir, r.Dir, r.HasWidget)
+			retainFailures(r.Browser, before)
+		}
 		if len(r.Browser.CaptureErrors) > 0 {
 			r.Checks = append(r.Checks, browserChecks(r.Browser)...)
 			if len(c.Workflow) > 0 {
 				r.Journey = &Journey{Player: e.suite.Player, Total: len(c.Workflow), Error: "incomplete browser capture"}
 				r.Checks = append(r.Checks, r.Journey.check())
 			}
-			return
+			return nil
 		}
 		if len(c.Workflow) > 0 {
+			if err := br.checkpoint.opening(r.Browser); err != nil {
+				return err
+			}
 			r.Journey = br.play(ctx, c, dir, e.player)
 			r.Journey.Player = e.suite.Player
+			if r.Journey.BlankFinal {
+				r.Browser.recordBlank("final workflow screen")
+			}
 			r.Browser.Errors = append(r.Browser.Errors, r.Journey.Errors...)
 			r.Checks = append(r.Checks, r.Journey.check())
 		}
@@ -306,6 +385,7 @@ func (e evaluators) assess(ctx context.Context, c Case, outDir string, r *Run) {
 		}
 		r.Judgement = j.Judge(ctx, in)
 	}
+	return nil
 }
 
 func runLine(r *Run) string {
