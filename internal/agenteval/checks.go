@@ -22,8 +22,6 @@ var (
 	exactVersion     = regexp.MustCompile(`(?:@|/|-)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?(?:/|$|\?|#|\.)`)
 	floatingVersion  = regexp.MustCompile(`@(?:latest|next|\^|~|x\b)|@\d+(?:\.\d+)?(?:/|$)`)
 	viewportMeta     = "viewport"
-	barMetaName      = "exhibit-bar"
-	barVariable      = "--exhibit-bar"
 	unversionedHosts = map[string]bool{"fonts.googleapis.com": true, "fonts.gstatic.com": true}
 )
 
@@ -138,16 +136,16 @@ func checkColorsInCustomProperties(d *document) Check {
 
 // The artifact-bar advice (docs/artifact-bar.md, artifact_format.tmpl): only
 // an edge-to-edge tool opts in to overlay; one that does must keep its
-// floating controls clear with var(--exhibit-bar); a tool with its own bottom
+// floating controls clear with var(--jigsmith-bar); a tool with its own bottom
 // bar, tabs or input must never opt in.
 func checkArtifactBar(e Expect, d *document) Check {
 	const name = "artifact_bar"
-	overlay := strings.EqualFold(strings.TrimSpace(d.Meta[barMetaName]), "overlay")
-	usesVar := strings.Contains(d.Source, barVariable)
+	overlay := strings.EqualFold(d.barMode(), "overlay")
+	usesVar := d.usesBarHeight()
 	bottomFixed := bottomFixedSelectors(d)
 	switch {
 	case overlay && !usesVar:
-		return fail(name, "opts in to overlay but never uses var(--exhibit-bar) to keep content clear")
+		return fail(name, "opts in to overlay but never uses var(--jigsmith-bar) to keep content clear")
 	case overlay && e.Bar == "band":
 		detail := "opts in to overlay, but this tool should keep the reserved band"
 		if len(bottomFixed) > 0 {
@@ -157,7 +155,7 @@ func checkArtifactBar(e Expect, d *document) Check {
 	case !overlay && e.Bar == "overlay":
 		return fail(name, "an edge-to-edge tool that should opt in to overlay, but keeps the band")
 	case overlay:
-		return pass(name, "overlay, using var(--exhibit-bar)")
+		return pass(name, "overlay, using var(--jigsmith-bar)")
 	}
 	return pass(name, "keeps the reserved band")
 }
@@ -184,14 +182,14 @@ func bottomFixedSelectors(d *document) []string {
 }
 
 // The guidance: redraw saved data from a storage listener; never filter on
-// event.storageArea, which Exhibit's events do not carry.
+// event.storageArea, which Jigsmith's events do not carry.
 func checkStorageContract(d *document) Check {
 	const name = "storage_contract"
 	if !storageWrite.MatchString(d.Scripts) {
 		return skip(name, "the artifact keeps no localStorage data")
 	}
 	if strings.Contains(d.Scripts, "storageArea") {
-		return fail(name, "filters storage events on event.storageArea, which Exhibit's events do not carry")
+		return fail(name, "filters storage events on event.storageArea, which Jigsmith's events do not carry")
 	}
 	if !storageListener.MatchString(d.Scripts) {
 		return fail(name, "writes localStorage but never listens for the storage event, so it cannot redraw on a change from another device")

@@ -1,13 +1,13 @@
-# exhibit-eval
+# jigsmith-eval
 
-Compare system prompts, models and tool sets for [Exhibit](https://github.com/momja/Exhibit)'s
+Compare system prompts, models and tool sets for [Jigsmith](https://github.com/momja/Jigsmith)'s
 artifact agent. Run the same requests against each variant and review the
 resulting artifacts, checks, screenshots, tool calls and costs side by side.
 
 The `evolve` command breeds prompt additions over multiple generations.
 It keeps the original role as a control, evaluates the strongest challenger on
 reserved cases, and exports a role file for human review. It never writes to
-an Exhibit checkout or updates a deployed prompt.
+a Jigsmith checkout or updates a deployed prompt.
 
 ## Try the CLI
 
@@ -15,18 +15,18 @@ Go 1.25.7 or newer is enough to build the CLI, inspect suites, compare existing
 results and run the unit tests.
 
 ```sh
-git clone https://github.com/momja/exhibit-eval.git
-cd exhibit-eval
+git clone https://github.com/momja/jigsmith-eval.git
+cd jigsmith-eval
 make build test
-bin/exhibit-eval list evals/artifacts/suite.yaml
-bin/exhibit-eval list evals/workflows/suite.yaml
+bin/jigsmith-eval list evals/artifacts/suite.yaml
+bin/jigsmith-eval list evals/workflows/suite.yaml
 ```
 
 ## Run without API keys
 
-A run uses a local **Exhibit adapter** and **Pi Bolt**. Each variant gets a
-fresh Exhibit database, blob store, API router and agent manager. The smoke
-suite uses the real tools with Exhibit's scripted model. It exercises follow-up
+A run uses a local **Jigsmith adapter** and **Pi Bolt**. Each variant gets a
+fresh Jigsmith database, blob store, API router and agent manager. The smoke
+suite uses the real tools with Jigsmith's scripted model. It exercises follow-up
 requests, questions and edits to an existing artifact with saved data.
 
 On Linux x86-64 or arm64 with glibc, install Git, Make, Go, Node.js 22 with npm,
@@ -35,21 +35,23 @@ Then run these commands in the clone.
 
 ```sh
 make adapter pi
-export EXHIBIT_EVAL_ADAPTER="$PWD/bin/exhibit-eval-adapter"
+export JIGSMITH_EVAL_ADAPTER="$PWD/bin/jigsmith-eval-adapter"
 export PI_BIN="$PWD/bin/pi-bolt/pi"
 make smoke
 ```
 
-`make adapter` fetches a [pinned Exhibit revision](https://github.com/momja/Exhibit/tree/dd5331b04ae0a648195715edf111f0ea07d43792)
+`make adapter` fetches a [pinned Jigsmith revision](https://github.com/momja/Jigsmith/tree/dd5331b04ae0a648195715edf111f0ea07d43792)
 into a temporary directory, builds its web assets and compiles the adapter.
-To evaluate a local change use `make adapter EXHIBIT_DIR=../Exhibit` with a
+That revision predates the rename from Exhibit, which the CLI
+[still supports](docs/adapter.md#names-from-before-the-rename).
+To evaluate a local change use `make adapter JIGSMITH_DIR=../Jigsmith` with a
 checkout that contains the adapter. `make pi` installs [Pi Bolt 1.3.1](https://github.com/opensec-git/Pi-Bolt/releases/tag/bolt-v1.3.1)
-under `bin/` after verifying the archive against Exhibit's pinned SHA-256.
+under `bin/` after verifying the archive against Jigsmith's pinned SHA-256.
 If you already have compatible executables, set the two environment variables
 to their absolute paths and skip those builds.
 
 Open the printed path to `report.html`. `make smoke` disables the browser.
-To add screenshots, run `bin/exhibit-eval run evals/smoke/suite.yaml` with a
+To add screenshots, run `bin/jigsmith-eval run evals/smoke/suite.yaml` with a
 working Chromium installation. `make integration` exercises both repositories
 through the local [adapter protocol](docs/adapter.md).
 
@@ -66,7 +68,7 @@ installation and a private file containing `OPENCODE_API_KEY`. These model
 calls can incur charges.
 
 ```sh
-bin/exhibit-eval run -env-file ~/.config/exhibit-dev/opencode.env \
+bin/jigsmith-eval run -env-file ~/.config/jigsmith-dev/opencode.env \
   -cases station-tally evals/workflows/suite.yaml
 ```
 
@@ -79,7 +81,7 @@ Use the same environment to exercise selection, crossover, mutation and
 held-out validation at zero model cost.
 
 ```sh
-bin/exhibit-eval evolve -base mock -holdout meal-plan-question -chromium off \
+bin/jigsmith-eval evolve -base mock -holdout meal-plan-question -chromium off \
   -o evals/results/first-search evals/smoke/suite.yaml
 ```
 
@@ -107,9 +109,10 @@ Keep credentials outside the repository.
 
 ## Origin and license
 
-Extracted from the [Exhibit evaluation harness](https://github.com/momja/Exhibit/pull/351)
-and [prompt evolution work](https://github.com/momja/Exhibit/pull/354).
-The CLI uses Exhibit's public HTTP and event stream interfaces through the
-local adapter. It has no Go dependency on Exhibit.
+Jigsmith and this tool were previously called Exhibit and `exhibit-eval`.
+Extracted from the [Jigsmith evaluation harness](https://github.com/momja/Jigsmith/pull/351)
+and [prompt evolution work](https://github.com/momja/Jigsmith/pull/354).
+The CLI uses Jigsmith's public HTTP and event stream interfaces through the
+local adapter. It has no Go dependency on Jigsmith.
 
-Licensed under the [Apache License 2.0](LICENSE), the same license as Exhibit.
+Licensed under the [Apache License 2.0](LICENSE), the same license as Jigsmith.

@@ -111,7 +111,7 @@ func evolve(ctx context.Context, s *Suite, opt Options, search Evolution, run ev
 		return fmt.Errorf("workflow cases require Chromium")
 	}
 	base := s.Variants[0]
-	if search.ModelMutation && (base.Provider == "exhibit-mock" || base.Model == "") {
+	if search.ModelMutation && (base.Provider == mockProvider || base.Model == "") {
 		return fmt.Errorf("model mutation needs a real base model")
 	}
 	if err := opt.prepare(ctx); err != nil {

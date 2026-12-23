@@ -44,6 +44,7 @@ func (t *eventTracker) observe(raw []byte) observedEvent {
 	if json.Unmarshal(raw, &ev) != nil {
 		return observedEvent{}
 	}
+	ev.Type = currentName(ev.Type)
 	switch ev.Type {
 	case "turn_end":
 		t.p.Turns++

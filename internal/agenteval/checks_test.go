@@ -49,7 +49,7 @@ func TestAMessyArtifactFailsEachGuidanceCheckForTheRightReason(t *testing.T) {
 
 	bar := checkByName(t, checks, "artifact_bar")
 	assert.Equal(t, statusFail, bar.Status)
-	assert.Contains(t, bar.Detail, "never uses var(--exhibit-bar)")
+	assert.Contains(t, bar.Detail, "never uses var(--jigsmith-bar)")
 
 	assert.Contains(t, checkByName(t, checks, "storage_contract").Detail, "storageArea")
 	pinned := checkByName(t, checks, "pinned_dependencies")
@@ -63,8 +63,8 @@ func TestAMessyArtifactFailsEachGuidanceCheckForTheRightReason(t *testing.T) {
 // The bar advice has three cases, and an overlay tool with its own bottom
 // composer is the one the guidance warns about most directly.
 func TestArtifactBarFollowsTheCaseExpectation(t *testing.T) {
-	overlay := `<meta name="exhibit-bar" content="overlay"><style>.map{inset:0} .fab{position:fixed;bottom:calc(var(--exhibit-bar, 0px) + 8px)}</style>`
-	composer := `<meta name="exhibit-bar" content="overlay"><style>.c{position:fixed;bottom:var(--exhibit-bar,0px)}</style>`
+	overlay := `<meta name="jigsmith-bar" content="overlay"><style>.map{inset:0} .fab{position:fixed;bottom:calc(var(--jigsmith-bar, 0px) + 8px)}</style>`
+	composer := `<meta name="jigsmith-bar" content="overlay"><style>.c{position:fixed;bottom:var(--jigsmith-bar,0px)}</style>`
 	band := `<style>.c{position:fixed;bottom:0}</style>`
 
 	assert.Equal(t, statusPass, checkArtifactBar(Expect{Bar: "overlay"}, parseDocument(overlay)).Status)

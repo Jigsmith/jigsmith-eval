@@ -1,6 +1,6 @@
 # Agent evals
 
-`exhibit-eval` measures how well the built-in artifact agent builds artifacts,
+`jigsmith-eval` measures how well the built-in artifact agent builds artifacts,
 so a change to the system prompt, the model or the tool set can be compared on
 the same work before it ships. Follow the [setup guide](../README.md) first.
 For the example provider, put `OPENCODE_API_KEY` in a private environment file.
@@ -8,10 +8,10 @@ Real model calls may incur charges.
 
 ```sh
 # Free: the mock LLM exercises the harness end to end.
-go run ./cmd/exhibit-eval run -chromium off -o /tmp/eval-smoke evals/smoke/suite.yaml
+go run ./cmd/jigsmith-eval run -chromium off -o /tmp/eval-smoke evals/smoke/suite.yaml
 
 # Real models: keys come from a KEY=VALUE file, never the command line.
-go run ./cmd/exhibit-eval run -env-file ~/.config/exhibit-dev/opencode.env \
+go run ./cmd/jigsmith-eval run -env-file ~/.config/jigsmith-dev/opencode.env \
   -variants baseline,design-system -cases water-tracker,trail-map \
   evals/artifacts/suite.yaml
 ```
@@ -22,7 +22,7 @@ one folder per conversation.
 
 ## Evolving the role prompt
 
-`exhibit-eval evolve` searches for short additions to one variant's role.
+`jigsmith-eval evolve` searches for short additions to one variant's role.
 It only writes evaluation files. The production prompt stays unchanged.
 Use the same adapter and Pi builds throughout the experiment.
 
@@ -31,7 +31,7 @@ should win on ties. This exercises the search loop and reports, but cannot
 demonstrate a quality gain.
 
 ```sh
-go run ./cmd/exhibit-eval evolve -base mock -chromium off \
+go run ./cmd/jigsmith-eval evolve -base mock -chromium off \
   -holdout meal-plan-question -o evals/results/evolve-smoke evals/smoke/suite.yaml
 ```
 
@@ -41,7 +41,7 @@ The following example trains on two cases and reserves one. It makes 22
 agent conversations, up to 22 judge calls and one model mutation call.
 
 ```sh
-go run ./cmd/exhibit-eval evolve -env-file ~/.config/exhibit-dev/opencode.env \
+go run ./cmd/jigsmith-eval evolve -env-file ~/.config/jigsmith-dev/opencode.env \
   -base baseline -cases water-tracker,trail-map,habit-tabs -holdout habit-tabs \
   -generations 2 -population 5 -seed 1 -model-mutation \
   -o evals/results/first-search evals/artifacts/suite.yaml
@@ -60,7 +60,7 @@ handling work as for `run`.
 - Every generation runs the unchanged control and its challengers on the
   same cases and repetitions, with the same model, thinking level and tools.
   The resolved base role includes any file override and appended guidance.
-  Each challenger adds at most four paragraphs. Exhibit still adds its
+  Each challenger adds at most four paragraphs. Jigsmith still adds its
   normal session and data-handling instructions.
 - Generation one samples individual paragraphs from
   [the starting pool](../internal/agenteval/prompts/genes.md). Later generations
@@ -104,9 +104,9 @@ Repeat with `-resume` and a higher **total** generation target. Omit
 `-train-only` when ready for the final comparison.
 
 ```sh
-go run ./cmd/exhibit-eval evolve -base mock -chromium off -holdout meal-plan-question \
+go run ./cmd/jigsmith-eval evolve -base mock -chromium off -holdout meal-plan-question \
   -o evals/results/batches -train-only -generations 1 evals/smoke/suite.yaml
-go run ./cmd/exhibit-eval evolve -base mock -chromium off -holdout meal-plan-question \
+go run ./cmd/jigsmith-eval evolve -base mock -chromium off -holdout meal-plan-question \
   -o evals/results/batches -resume -generations 3 evals/smoke/suite.yaml
 ```
 
@@ -131,9 +131,9 @@ one split can be noise.
 
 ## How a run works
 
-The runner asks a [local Exhibit adapter](adapter.md) for its default role
+The runner asks a [local Jigsmith adapter](adapter.md) for its default role
 and provider variable names. Each variant starts a separate adapter process
-with an isolated SQLite file and blob directory. It runs Exhibit's real API
+with an isolated SQLite file and blob directory. It runs Jigsmith's real API
 router, agent manager and Pi sidecars with the production tools extension.
 The CLI talks to the API on loopback using a temporary credential and reads
 the session event stream.
@@ -152,7 +152,7 @@ them three ways:
    `workflow` require a browser and run the interactive checks too.
 3. **A model judge** (`judge.go`), when the suite configures one.
 
-Use the Pi version pinned by Exhibit's Dockerfile (`PI_BIN` or `-pi`).
+Use the Pi version pinned by Jigsmith's Dockerfile (`PI_BIN` or `-pi`).
 Different Pi versions can make variants incomparable.
 
 ## Writing a suite
@@ -247,13 +247,13 @@ tool reads. Never commit someone's real saved data: the repository is public.
 ### What each variant knob changes
 
 - `system_prompt_file` replaces the **role** half of the system prompt
-  (Exhibit’s `internal/agent/prompts/role.tmpl`), exactly as `SYSTEM_PROMPT` does in
+  (Jigsmith’s `internal/agent/prompts/role.tmpl`), exactly as `SYSTEM_PROMPT` does in
   production. The capability, mode, question and data-contract paragraphs are
   still appended. The report records each variant's full system prompt.
 - `system_prompt_append` adds text after the role prompt, default or replaced.
   It is the cheapest way to test one instruction. `@path` reads a file.
 - `exclude_tools` is Pi's `--exclude-tools`; `extensions` loads extra Pi
-  extension files after the exhibit tools, for trying a new tool. Both reach
+  extension files after the Jigsmith tools, for trying a new tool. Both reach
   Pi through `agent.Config.ExcludeTools` / `ExtraExtensions`, which production
   leaves unset.
 - `provider`, `model` and `thinking` select the model as the instance's own
@@ -272,7 +272,7 @@ is that they are free and repeatable.
 | `document_basics` | doctype, `<title>` and viewport meta are present |
 | `dark_mode` | declares `color-scheme: light dark` and has a `prefers-color-scheme: dark` block |
 | `colors_in_custom_properties` | custom properties exist and at most 3 color literals sit outside them |
-| `artifact_bar` | follows the bar advice for the case: an `overlay` case opts in with `<meta name="exhibit-bar" content="overlay">` and uses `var(--exhibit-bar)`; a `band` case does not opt in (the detail names its own fixed bottom controls when it wrongly does) |
+| `artifact_bar` | follows the bar advice for the case: an `overlay` case opts in with `<meta name="jigsmith-bar" content="overlay">` and uses `var(--jigsmith-bar)`; a `band` case does not opt in (the detail names its own fixed bottom controls when it wrongly does) |
 | `storage_contract` | an artifact that writes localStorage listens for `storage` and never reads `event.storageArea`; skipped without saved data |
 | `pinned_dependencies` | every external script, stylesheet and module import has an exact `x.y.z` version; Google Fonts exempt; skipped with none |
 | `widget` | a widget was saved, or not, as `expect.widget` says |
@@ -329,11 +329,11 @@ available screenshots. A malformed workflow grade is retried once. `requirements
 against the case's own list, so a judge that invents requirements cannot raise
 it.
 
-The rubric explains how Exhibit runs a tool: localStorage is shared across the
+The rubric explains how Jigsmith runs a tool: localStorage is shared across the
 person's devices and another device's change arrives as a `storage` event.
 Without that, a judge grades against an ordinary web page and calls a correct
 storage listener insufficient. Keep it in step with
-Exhibit’s `internal/agentguidance` when the platform changes.
+Jigsmith’s `internal/agentguidance` when the platform changes.
 
 A model judge is noisy. Compare variants on several cases and repetitions, read
 its reasons, and prefer the deterministic checks where one exists.
@@ -350,7 +350,7 @@ the export and the raw event log.
 To compare runs made at different times, merge them:
 
 ```sh
-go run ./cmd/exhibit-eval report -o /tmp/compare evals/results/artifacts-A evals/results/artifacts-B
+go run ./cmd/jigsmith-eval report -o /tmp/compare evals/results/artifacts-A evals/results/artifacts-B
 ```
 
 A variant name present in both is suffixed with `@<directory>`.

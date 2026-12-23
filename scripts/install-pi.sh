@@ -1,5 +1,5 @@
 #!/bin/sh
-# Match Exhibit's Dockerfile, including the baseline x64 build and checksums.
+# Match Jigsmith's Dockerfile, including the baseline x64 build and checksums.
 set -eu
 cd "$(dirname -- "$0")/.."
 version=1.3.1

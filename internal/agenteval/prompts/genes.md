@@ -6,7 +6,7 @@ Set color-scheme to light dark, then give the same semantic CSS variables explic
 
 Sketch the narrowest layout first. Let rows wrap, give flexible children min-width: 0 and test long labels and large numbers mentally at phone width. Keep primary controls reachable by touch and keyboard.
 
-Reserve overlay mode for truly edge-to-edge surfaces. When opting in, offset floating controls by var(--exhibit-bar) so they remain reachable. Otherwise keep the default band.
+Reserve overlay mode for truly edge-to-edge surfaces. When opting in, offset floating controls by var(--jigsmith-bar) so they remain reachable. Otherwise keep the default band.
 
 Before saving, trace one complete interaction from input through state to visible output. Check empty, invalid and boundary values and ensure the first screen makes the primary action obvious.
 

@@ -12,7 +12,7 @@ suite and testing the assertions require only Go.
 
 ```sh
 make build
-bin/exhibit-eval list evals/workflows/suite.yaml
+bin/jigsmith-eval list evals/workflows/suite.yaml
 go test ./internal/agenteval -run '^TestWorkflowLibrary$'
 ```
 
@@ -23,7 +23,7 @@ The builder uses the adapter's current role. Start with one case. Real runs use
 provider credits and need a working Chromium installation.
 
 ```sh
-bin/exhibit-eval run -env-file ~/.config/exhibit-dev/opencode.env \
+bin/jigsmith-eval run -env-file ~/.config/jigsmith-dev/opencode.env \
   -cases station-tally -parallel 1 evals/workflows/suite.yaml
 ```
 

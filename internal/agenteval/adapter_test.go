@@ -43,7 +43,7 @@ esac`)
 }
 
 func TestRejectPartialStream(t *testing.T) {
-	for _, line := range []string{`{"type":"exhibit_stream_gap"}`, `{"type":"exhibit_session_closed"}`, `{"type":"message_end"}`, `{"type":"exhibit_interaction","pending":true,"kind":"approval","blocking":true}`} {
+	for _, line := range []string{`{"type":"jigsmith_stream_gap"}`, `{"type":"jigsmith_session_closed"}`, `{"type":"message_end"}`, `{"type":"jigsmith_interaction","pending":true,"kind":"approval","blocking":true}`} {
 		events := bufio.NewScanner(strings.NewReader(": ping\n\ndata: " + line + "\n\n"))
 		conv := &conversation{}
 		err := (&harness{}).awaitSettle(t.Context(), "", events, Case{}, conv, newEventTracker(&conv.Process))

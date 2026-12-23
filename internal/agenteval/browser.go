@@ -63,7 +63,7 @@ var viewports = []viewport{
 	{name: "phone-light", width: 390, height: 844, scale: 2, mobile: true},
 }
 
-// The card tile's size in Exhibit's docs/widgets.md.
+// The card tile's size in Jigsmith's docs/widgets.md.
 var widgetViewports = []viewport{
 	{name: "widget-light", width: 264, height: 132, scale: 2, widget: true},
 	{name: "widget-dark", width: 264, height: 132, scale: 2, widget: true, dark: true},

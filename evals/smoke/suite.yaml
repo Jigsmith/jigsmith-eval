@@ -1,9 +1,9 @@
-# A free, deterministic smoke suite: Exhibit's mock LLM (internal/mockllm)
+# A free, deterministic smoke suite: Jigsmith's mock LLM (internal/mockllm)
 # answers instead of a real model, so this exercises the whole harness — the
 # instance, Pi, the tools extension, checks, browser pass and report — at no
 # cost. Its scores say nothing about prompt quality.
 #
-#   go run ./cmd/exhibit-eval run -o /tmp/eval-smoke evals/smoke/suite.yaml
+#   go run ./cmd/jigsmith-eval run -o /tmp/eval-smoke evals/smoke/suite.yaml
 name: smoke
 description: Mock-LLM run that proves the eval harness works end to end.
 
@@ -12,8 +12,8 @@ defaults:
 
 variants:
   - name: mock
-    provider: exhibit-mock
-    model: exhibit-mock-1
+    provider: jigsmith-mock
+    model: jigsmith-mock-1
   - name: mock-no-widget-tools
     extends: mock
     exclude_tools: [set_widget, edit_widget]
@@ -44,5 +44,6 @@ cases:
       state: ../artifacts/seeds/water/state.json
     prompt: Add a footer
     expect:
-      must_match: ["updated by exhibit mock agent"]
+      # Any product name, so an adapter built before the rename passes too.
+      must_match: ["updated by \\w+ mock agent"]
       tools_used: [write_artifact]

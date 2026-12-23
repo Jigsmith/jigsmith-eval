@@ -1,6 +1,6 @@
 /evals/results/
 /bin/
-/exhibit-eval
+/jigsmith-eval
 .env
 *.env
 *.test

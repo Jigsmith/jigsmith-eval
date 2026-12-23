@@ -1,4 +1,4 @@
-module github.com/momja/exhibit-eval
+module github.com/momja/jigsmith-eval
 
 go 1.25.7
 

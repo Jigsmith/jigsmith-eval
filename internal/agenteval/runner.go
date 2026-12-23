@@ -17,7 +17,7 @@ import (
 
 // Options controls one run of a suite.
 type Options struct {
-	// Adapter is the executable for the Exhibit revision under test.
+	// Adapter is the executable for the Jigsmith revision under test.
 	Adapter string
 	info    *adapterInfo
 	// OutDir receives results.json, summary.md, report.html and runs/.

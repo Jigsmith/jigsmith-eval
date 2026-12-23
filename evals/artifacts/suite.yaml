@@ -1,12 +1,12 @@
-# The artifact builder suite: everyday tools a person asks Exhibit's agent to
+# The artifact builder suite: everyday tools a person asks Jigsmith's agent to
 # build. Each case states what a good result does; variants differ in model,
 # system prompt and tools. Run with:
 #
-#   go run ./cmd/exhibit-eval run -env-file ~/.config/exhibit-dev/opencode.env evals/artifacts/suite.yaml
+#   go run ./cmd/jigsmith-eval run -env-file ~/.config/jigsmith-dev/opencode.env evals/artifacts/suite.yaml
 #
 # See docs/agent-evals.md for the fields and how to read the report.
 name: artifacts
-description: Everyday single-file tools, scored on prompt adherence, Exhibit's artifact guidance and UI consistency.
+description: Everyday single-file tools, scored on prompt adherence, Jigsmith's artifact guidance and UI consistency.
 
 defaults:
   timeout: 10m
@@ -152,7 +152,7 @@ cases:
       tools_not_used: [write_artifact]
 
   # --- Built from real gallery tools -------------------------------------
-  # These ask for the kind of tool people have actually built in Exhibit.
+  # These ask for the kind of tool people have actually built in Jigsmith.
 
   - id: cut-optimizer
     tags: [algorithm, persistence, gallery]
@@ -221,7 +221,7 @@ cases:
       - Existing history still shows
       - Nothing else about the tool changes
     expect:
-      # Exhibit delivers another device's change as a storage event, so the
+      # Jigsmith delivers another device's change as a storage event, so the
       # fix is a listener that redraws. Real runs answered with an 8-second
       # location.reload() poll, and with a public ntfy.sh relay carrying the
       # counts through a third party.
