@@ -3,6 +3,7 @@ package agenteval
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -47,9 +48,26 @@ func currentName(name string) string {
 // The scripted model signs the artifacts it changes, under the product's name at
 // the time. A check for the old signature has to accept both.
 const (
-	legacyMarker = "updated by " + legacyPrefix + " mock agent"
-	eitherMarker = "updated by (?:" + legacyPrefix + "|" + currentPrefix + ") mock agent"
+	legacyMarker  = "updated by " + legacyPrefix + " mock agent"
+	currentMarker = "updated by " + currentPrefix + " mock agent"
 )
+
+// eitherSignature widens a pattern that quotes the old signature to match the
+// new one too. It repeats the whole pattern, since the signature may sit inside
+// \Q...\E or other syntax where an alternation would not be read as one.
+func eitherSignature(pattern string) string {
+	if _, err := regexp.Compile(pattern); err != nil || !strings.Contains(pattern, legacyMarker) {
+		return pattern // nothing to widen, or a mistake for the loader to report
+	}
+	// A group keeps each copy's flags to itself.
+	group := func(p string) string {
+		if _, err := regexp.Compile("(?:" + p + ")"); err != nil {
+			p += `\E` // an open \Q would quote the closing parenthesis
+		}
+		return "(?:" + p + ")"
+	}
+	return group(pattern) + "|" + group(strings.ReplaceAll(pattern, legacyMarker, currentMarker))
+}
 
 // useCurrentNames updates a suite written before the rename: the scripted
 // model's name, and checks for what it writes.
@@ -60,7 +78,7 @@ func (s *Suite) useCurrentNames() {
 	}
 	for _, c := range s.Cases {
 		for i, re := range c.Expect.MustMatch {
-			c.Expect.MustMatch[i] = strings.ReplaceAll(re, legacyMarker, eitherMarker)
+			c.Expect.MustMatch[i] = eitherSignature(re)
 		}
 	}
 }
