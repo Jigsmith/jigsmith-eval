@@ -75,8 +75,8 @@ type Variant struct {
 
 	// SystemPromptFile replaces the role half of the system prompt
 	// (internal/agent/prompts/role.tmpl). The capability, mode, question and
-	// data-contract paragraphs Jigsmith appends are kept, exactly as for the
-	// SYSTEM_PROMPT override in production.
+	// data-contract paragraphs Jigsmith appends are kept. The adapter receives
+	// the replacement as its role setting.
 	SystemPromptFile string `yaml:"system_prompt_file" json:"system_prompt_file,omitempty"`
 	// SystemPromptAppend is text added after the role prompt (the default one,
 	// or SystemPromptFile's). Use it to test one extra instruction. A value
@@ -276,7 +276,6 @@ func LoadSuite(path string) (*Suite, error) {
 		return nil, err
 	}
 	s.dir = dir
-	s.useCurrentNames()
 	for _, file := range s.CaseFiles {
 		var cases []Case
 		if err := loadYAML(s.Path(file), &cases); err != nil {
@@ -287,6 +286,7 @@ func LoadSuite(path string) (*Suite, error) {
 		}
 		s.Cases = append(s.Cases, cases...)
 	}
+	s.useCurrentNames()
 	if err := s.normalize(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}

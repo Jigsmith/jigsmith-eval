@@ -247,9 +247,10 @@ tool reads. Never commit someone's real saved data: the repository is public.
 ### What each variant knob changes
 
 - `system_prompt_file` replaces the **role** half of the system prompt
-  (Jigsmith’s `internal/agent/prompts/role.tmpl`), exactly as `SYSTEM_PROMPT` does in
-  production. The capability, mode, question and data-contract paragraphs are
-  still appended. The report records each variant's full system prompt.
+  (Jigsmith’s `internal/agent/prompts/role.tmpl`). The CLI sends it to the
+  adapter as `role`, which sets `agent.Config.SystemPrompt`. The capability,
+  mode, question and data-contract paragraphs are still appended. The report
+  records each variant's full system prompt.
 - `system_prompt_append` adds text after the role prompt, default or replaced.
   It is the cheapest way to test one instruction. `@path` reads a file.
 - `exclude_tools` is Pi's `--exclude-tools`; `extensions` loads extra Pi

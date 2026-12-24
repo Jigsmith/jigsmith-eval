@@ -140,7 +140,7 @@ func checkColorsInCustomProperties(d *document) Check {
 // bar, tabs or input must never opt in.
 func checkArtifactBar(e Expect, d *document) Check {
 	const name = "artifact_bar"
-	overlay := strings.EqualFold(d.barMode(), "overlay")
+	overlay := d.barMode() == "overlay"
 	usesVar := d.usesBarHeight()
 	bottomFixed := bottomFixedSelectors(d)
 	switch {

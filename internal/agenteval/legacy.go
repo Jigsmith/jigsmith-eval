@@ -44,11 +44,24 @@ func currentName(name string) string {
 	return name
 }
 
-// useCurrentNames renames the scripted model in a suite written before the rename.
+// The scripted model signs the artifacts it changes, under the product's name at
+// the time. A check for the old signature has to accept both.
+const (
+	legacyMarker = "updated by " + legacyPrefix + " mock agent"
+	eitherMarker = "updated by (?:" + legacyPrefix + "|" + currentPrefix + ") mock agent"
+)
+
+// useCurrentNames updates a suite written before the rename: the scripted
+// model's name, and checks for what it writes.
 func (s *Suite) useCurrentNames() {
 	for i := range s.Variants {
 		v := &s.Variants[i]
 		v.Provider, v.Model = currentName(v.Provider), currentName(v.Model)
+	}
+	for _, c := range s.Cases {
+		for i, re := range c.Expect.MustMatch {
+			c.Expect.MustMatch[i] = strings.ReplaceAll(re, legacyMarker, eitherMarker)
+		}
 	}
 }
 
@@ -63,12 +76,13 @@ func (a *adapterInfo) adapterNames(provider, model string) (string, string) {
 	return legacyMock, strings.Replace(model, mockProvider, legacyMock, 1)
 }
 
-// barMode is the artifact bar setting an artifact asks for. The app honors
-// both names, so an artifact saved before the rename still opts in.
+// barMode is the artifact bar setting an artifact asks for, read as the app
+// reads it: the first jigsmith-bar element decides, or without one the first
+// exhibit-bar element, so an artifact saved before the rename still opts in.
 func (d *document) barMode() string {
-	mode, ok := d.Meta["jigsmith-bar"]
+	mode, ok := d.FirstMeta["jigsmith-bar"]
 	if !ok {
-		mode = d.Meta["exhibit-bar"]
+		mode = d.FirstMeta["exhibit-bar"]
 	}
 	return strings.TrimSpace(mode)
 }

@@ -93,6 +93,7 @@ accepts these old ones. The translation lives in
 | Environment | `EXHIBIT_EVAL_ADAPTER`, when `JIGSMITH_EVAL_ADAPTER` is unset |
 | PATH | `exhibit-eval-adapter`, when `jigsmith-eval-adapter` is missing |
 | Suite variants | provider `exhibit-mock`, model `exhibit-mock-1` |
+| Suite `must_match` | `updated by exhibit mock agent` also matches the new mock |
 | Event stream | `exhibit_*` event types |
 | Artifacts | the `exhibit-bar` meta tag and `--exhibit-bar` variable |
 

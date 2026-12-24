@@ -53,6 +53,28 @@ cases: [{id: counter, prompt: Build a counter}]
 	}
 }
 
+func TestOldMockMarkerMatchesOldAndNewMocks(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cases.yaml"), []byte(`
+- {id: filed, prompt: Add a footer, expect: {must_match: ["updated by exhibit mock agent"]}}
+`), 0600))
+	path := filepath.Join(dir, "suite.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`name: old
+variants: [{name: mock, provider: exhibit-mock, model: exhibit-mock-1}]
+case_files: [cases.yaml]
+cases: [{id: inline, prompt: Add a footer, expect: {must_match: ["updated by exhibit mock agent"]}}]
+`), 0600))
+	s, err := LoadSuite(path)
+	require.NoError(t, err)
+	require.Len(t, s.Cases, 2)
+	for _, c := range s.Cases {
+		for product, want := range map[string]string{"exhibit": statusPass, "jigsmith": statusPass, "another": statusFail} {
+			source := "<!-- updated by " + product + " mock agent -->"
+			assert.Equal(t, want, checkPattern(c.Expect.MustMatch[0], true, source).Status, "%s: %s", c.ID, product)
+		}
+	}
+}
+
 func TestOldEventTypesAreReadAsNewOnes(t *testing.T) {
 	tr := newEventTracker(&Process{})
 	assert.Equal(t, "jigsmith_artifact_saved", tr.observe([]byte(`{"type":"exhibit_artifact_saved"}`)).Type)
@@ -62,4 +84,24 @@ func TestOldEventTypesAreReadAsNewOnes(t *testing.T) {
 func TestOldArtifactBarNamesStillCount(t *testing.T) {
 	d := parseDocument(`<meta name="exhibit-bar" content="overlay"><style>.fab{position:fixed;bottom:var(--exhibit-bar,0px)}</style>`)
 	assert.Equal(t, statusPass, checkArtifactBar(Expect{Bar: "overlay"}, d).Status)
+}
+
+func TestArtifactBarModeFollowsTheApp(t *testing.T) {
+	meta := func(name, content string) string { return `<meta name="` + name + `" content="` + content + `">` }
+	for source, want := range map[string]string{
+		meta("jigsmith-bar", "band") + meta("exhibit-bar", "overlay"):  "band",
+		meta("exhibit-bar", "overlay") + meta("jigsmith-bar", "band"):  "band",
+		meta("jigsmith-bar", "overlay") + meta("exhibit-bar", "band"):  "overlay",
+		meta("exhibit-bar", "band") + meta("jigsmith-bar", "overlay"):  "overlay",
+		meta("jigsmith-bar", "band") + meta("jigsmith-bar", "overlay"): "band",
+		meta("exhibit-bar", "overlay") + meta("exhibit-bar", "band"):   "overlay",
+		meta("jigsmith-bar", " overlay "):                              "overlay",
+		meta("jigsmith-bar", "Overlay"):                                "band",
+		meta("jigsmith-bar", "overlya"):                                "band",
+		meta("Jigsmith-Bar", "overlay"):                                "band",
+		`<meta name="jigsmith-bar">` + meta("exhibit-bar", "overlay"):  "band",
+	} {
+		d := parseDocument(source + `<style>.fab{bottom:var(--jigsmith-bar,0px)}</style>`)
+		assert.Equal(t, statusPass, checkArtifactBar(Expect{Bar: want}, d).Status, source)
+	}
 }
