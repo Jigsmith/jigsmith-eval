@@ -2,7 +2,7 @@ package agenteval
 
 import "time"
 
-// Results is everything one `exhibit-eval run` produced. It is written to
+// Results is everything one `jigsmith-eval run` produced. It is written to
 // results.json and is the only input the report needs, so a report can be
 // regenerated, or several runs merged, without re-running anything.
 type Results struct {

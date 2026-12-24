@@ -1,10 +1,10 @@
-// Command exhibit-eval evaluates the built-in artifact agent: it runs a suite
+// Command jigsmith-eval evaluates the built-in artifact agent: it runs a suite
 // of artifact requests against one or more agent variants (model, system
 // prompt, tools) and writes a comparison report. See docs/agent-evals.md.
 //
-//	exhibit-eval run [flags] evals/artifacts/suite.yaml
-//	exhibit-eval report -o merged/ results/a results/b
-//	exhibit-eval list evals/artifacts/suite.yaml
+//	jigsmith-eval run [flags] evals/artifacts/suite.yaml
+//	jigsmith-eval report -o merged/ results/a results/b
+//	jigsmith-eval list evals/artifacts/suite.yaml
 package main
 
 import (
@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/momja/exhibit-eval/internal/agenteval"
+	"github.com/momja/jigsmith-eval/internal/agenteval"
 )
 
 func main() {
@@ -45,18 +45,18 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "exhibit-eval:", err)
+		fmt.Fprintln(os.Stderr, "jigsmith-eval:", err)
 		os.Exit(1)
 	}
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `exhibit-eval — compare artifact-agent prompts, models and tools
+	fmt.Fprint(os.Stderr, `jigsmith-eval — compare artifact-agent prompts, models and tools
 
-  exhibit-eval run [flags] <suite.yaml>     run a suite and write a report
-  exhibit-eval evolve [flags] <suite.yaml>  breed and compare role prompts
-  exhibit-eval report -o <dir> <results>... merge result directories into one report
-  exhibit-eval list <suite.yaml>            show a suite's variants and cases
+  jigsmith-eval run [flags] <suite.yaml>     run a suite and write a report
+  jigsmith-eval evolve [flags] <suite.yaml>  breed and compare role prompts
+  jigsmith-eval report -o <dir> <results>... merge result directories into one report
+  jigsmith-eval list <suite.yaml>            show a suite's variants and cases
 
 Use "run -h" or "evolve -h" for flags. Guide: docs/agent-evals.md
 `)
@@ -87,8 +87,8 @@ func run(args []string, evolve bool) error {
 	cases := fs.String("cases", "", "comma-separated cases to run (default all)")
 	reps := fs.Int("reps", 0, "repetitions per variant and case (default from the suite)")
 	parallel := fs.Int("parallel", 2, "conversations to run at once")
-	adapter := fs.String("adapter", envOr("EXHIBIT_EVAL_ADAPTER", "exhibit-eval-adapter"), "local Exhibit adapter executable")
-	piBin := fs.String("pi", envOr("PI_BIN", "pi"), "pi executable (the version pinned by Exhibit)")
+	adapter := fs.String("adapter", agenteval.DefaultAdapter(), "local Jigsmith adapter executable")
+	piBin := fs.String("pi", envOr("PI_BIN", "pi"), "pi executable (the version pinned by Jigsmith)")
 	chromium := fs.String("chromium", "", `path to Chromium (auto-detected by default, "off" allowed without workflow cases)`)
 	noJudge := fs.Bool("no-judge", false, "skip the model judge and keep required workflow players")
 	envFile := fs.String("env-file", "", "KEY=VALUE file of API keys, read without putting keys on the command line")

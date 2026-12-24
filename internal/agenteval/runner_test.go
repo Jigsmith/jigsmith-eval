@@ -84,7 +84,7 @@ func TestSmokeSuiteRunsEndToEnd(t *testing.T) {
 	// Each variant records the system prompt it ran under, and the excluded
 	// tools are on the record too.
 	require.Len(t, res.Variants, 2)
-	assert.Contains(t, res.Variants[0].SystemPrompt, "artifact builder inside Exhibit")
+	assert.Contains(t, res.Variants[0].SystemPrompt, "You are the artifact builder inside ")
 	assert.Equal(t, []string{"set_widget", "edit_widget"}, res.Variants[1].ExcludeTools)
 
 	for _, name := range []string{"results.json", "summary.md", "report.html", "server.log"} {
@@ -98,10 +98,8 @@ func TestSmokeSuiteRunsEndToEnd(t *testing.T) {
 
 func requireAdapter(t *testing.T) {
 	t.Helper()
-	if os.Getenv("EXHIBIT_EVAL_ADAPTER") == "" {
-		if _, err := exec.LookPath("exhibit-eval-adapter"); err != nil {
-			t.Skip("set EXHIBIT_EVAL_ADAPTER to run the integration tests")
-		}
+	if _, err := exec.LookPath(DefaultAdapter()); err != nil {
+		t.Skip("set JIGSMITH_EVAL_ADAPTER to run the integration tests")
 	}
 }
 

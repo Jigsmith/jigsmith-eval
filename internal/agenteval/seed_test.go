@@ -48,7 +48,7 @@ func TestChecksReadTheGallerySeedsAsTheyAre(t *testing.T) {
 
 	pinboard := shippedCase(t, "pinboard-clear")
 	checks = runChecks(pinboard, &conversation{Source: pinboard.Seed.source})
-	assert.Equal(t, statusPass, checkByName(t, checks, "artifact_bar").Status, "opts in to overlay and pads with var(--exhibit-bar)")
+	assert.Equal(t, statusPass, checkByName(t, checks, "artifact_bar").Status, "opts in to overlay and pads with var(--jigsmith-bar)")
 	assert.Equal(t, statusPass, checkByName(t, checks, "pinned_dependencies").Status, "unpkg and esm.sh URLs pin exact versions")
 	assert.Equal(t, statusPass, checkByName(t, checks, "dark_mode").Status)
 	assert.Equal(t, statusFail, checkByName(t, checks, "storage_contract").Status)

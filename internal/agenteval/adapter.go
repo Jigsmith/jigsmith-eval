@@ -25,20 +25,17 @@ type adapterInfo struct {
 }
 
 // A run gets its default role, provider names and revision from the exact
-// Exhibit build under test, including when the client runs outside a checkout.
+// Jigsmith build under test, including when the client runs outside a checkout.
 func (o *Options) prepare(ctx context.Context) error {
 	if o.info != nil {
 		return nil
 	}
 	if o.Adapter == "" {
-		o.Adapter = os.Getenv("EXHIBIT_EVAL_ADAPTER")
-	}
-	if o.Adapter == "" {
-		o.Adapter = "exhibit-eval-adapter"
+		o.Adapter = DefaultAdapter()
 	}
 	bin, err := exec.LookPath(o.Adapter)
 	if err != nil {
-		return fmt.Errorf("cannot find %q: build cmd/exhibit-eval-adapter in Exhibit and pass -adapter: %w", o.Adapter, err)
+		return fmt.Errorf("cannot find %q: build cmd/jigsmith-eval-adapter in Jigsmith and pass -adapter: %w", o.Adapter, err)
 	}
 	o.Adapter, err = filepath.Abs(bin)
 	if err != nil {
@@ -49,11 +46,11 @@ func (o *Options) prepare(ctx context.Context) error {
 	cmd := adapterCommand(ctx, o.Adapter, "describe")
 	data, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("describe Exhibit adapter: %w", err)
+		return fmt.Errorf("describe Jigsmith adapter: %w", err)
 	}
 	var info adapterInfo
 	if err := json.Unmarshal(data, &info); err != nil || info.Protocol != adapterProtocol || info.Role == "" || len(info.ProviderEnv) == 0 {
-		return fmt.Errorf("invalid Exhibit adapter description (expected protocol %d)", adapterProtocol)
+		return fmt.Errorf("invalid Jigsmith adapter description (expected protocol %d)", adapterProtocol)
 	}
 	// Even a local uncommitted build or a binary without VCS metadata
 	// must invalidate a checkpoint made with a different adapter.
@@ -125,9 +122,10 @@ func newHarness(ctx context.Context, opt Options, workDir string, log *os.File, 
 	}()
 	timeout := time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() })
 	defer timeout.Stop()
+	provider, model := opt.info.adapterNames(v.Provider, v.Model)
 	if err := json.NewEncoder(in).Encode(map[string]any{
 		"protocol": adapterProtocol, "work_dir": filepath.Join(workDir, v.Name), "pi_bin": opt.PiBin,
-		"provider": v.Provider, "model": v.Model, "api_key": key, "role": role, "thinking": v.Thinking,
+		"provider": provider, "model": model, "api_key": key, "role": role, "thinking": v.Thinking,
 		"exclude_tools": v.ExcludeTools, "extensions": v.Extensions,
 	}); err != nil {
 		return nil, fmt.Errorf("configure adapter: %w", err)
@@ -150,11 +148,12 @@ func newHarness(ctx context.Context, opt Options, workDir string, log *os.File, 
 }
 
 func variantKey(opt Options, v Variant) (string, error) {
-	name, ok := opt.info.ProviderEnv[v.Provider]
+	provider, _ := opt.info.adapterNames(v.Provider, v.Model)
+	name, ok := opt.info.ProviderEnv[provider]
 	if !ok {
 		return "", fmt.Errorf("variant %q: unknown provider %q", v.Name, v.Provider)
 	}
-	if v.Provider == "exhibit-mock" {
+	if v.Provider == mockProvider {
 		return "mock-key", nil
 	}
 	if v.APIKeyEnv != "" {

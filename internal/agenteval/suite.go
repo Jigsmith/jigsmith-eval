@@ -4,7 +4,7 @@
 //
 // A Suite names Cases (what a user asks for, and what a good answer must do)
 // and Variants (which model, prompt and tools answer). The runner boots an
-// isolated Exhibit process for each variant — its own database, blob
+// isolated Jigsmith process for each variant — its own database, blob
 // directory, real Pi sidecars and the production tools extension — drives every
 // case through a real agent session, then scores the artifact three ways:
 //
@@ -60,7 +60,7 @@ type Defaults struct {
 }
 
 // Variant is one configuration of the agent under test. Fields left empty
-// fall back to the variant named in Extends, then to Exhibit's own defaults.
+// fall back to the variant named in Extends, then to Jigsmith's own defaults.
 type Variant struct {
 	Name    string `yaml:"name" json:"name"`
 	Extends string `yaml:"extends" json:"extends,omitempty"`
@@ -75,8 +75,8 @@ type Variant struct {
 
 	// SystemPromptFile replaces the role half of the system prompt
 	// (internal/agent/prompts/role.tmpl). The capability, mode, question and
-	// data-contract paragraphs Exhibit appends are kept, exactly as for the
-	// SYSTEM_PROMPT override in production.
+	// data-contract paragraphs Jigsmith appends are kept. The adapter receives
+	// the replacement as its role setting.
 	SystemPromptFile string `yaml:"system_prompt_file" json:"system_prompt_file,omitempty"`
 	// SystemPromptAppend is text added after the role prompt (the default one,
 	// or SystemPromptFile's). Use it to test one extra instruction. A value
@@ -286,6 +286,7 @@ func LoadSuite(path string) (*Suite, error) {
 		}
 		s.Cases = append(s.Cases, cases...)
 	}
+	s.useCurrentNames()
 	if err := s.normalize(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}

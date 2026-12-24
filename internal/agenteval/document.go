@@ -15,6 +15,7 @@ type document struct {
 	HasDoctype   bool
 	Title        string
 	Meta         map[string]string // name (lowercased) → content
+	FirstMeta    map[string]string // name (as written) → first live element's content
 	Rules        []cssRule         // from every <style> element
 	InlineStyles []string          // style="" attribute values
 	Scripts      string            // every inline script, concatenated
@@ -38,7 +39,7 @@ type cssDecl struct{ Prop, Value string }
 var importSpecifier = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(?\s*)["'](https?://[^"']+)["']`)
 
 func parseDocument(source string) *document {
-	d := &document{Source: source, Meta: map[string]string{}}
+	d := &document{Source: source, Meta: map[string]string{}, FirstMeta: map[string]string{}}
 	head := strings.ToLower(strings.TrimSpace(source))
 	d.HasDoctype = strings.HasPrefix(head, "<!doctype html")
 	root, err := html.Parse(strings.NewReader(source))
@@ -88,12 +89,30 @@ func parseDocument(source string) *document {
 		}
 	}
 	walk(root)
+	d.findFirstMeta(root)
 	d.Rules = parseCSS(styles.String())
 	d.Scripts = scripts.String()
 	for _, m := range importSpecifier.FindAllStringSubmatch(d.Scripts, -1) {
 		d.ExternalRefs = append(d.ExternalRefs, m[1])
 	}
 	return d
+}
+
+// findFirstMeta fills FirstMeta with what document.querySelector would find,
+// which excludes everything inside a <template>.
+func (d *document) findFirstMeta(n *html.Node) {
+	switch n.DataAtom {
+	case atom.Template:
+		return
+	case atom.Meta:
+		name, _ := attr(n, "name")
+		if _, seen := d.FirstMeta[name]; !seen && name != "" {
+			d.FirstMeta[name], _ = attr(n, "content")
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		d.findFirstMeta(c)
+	}
 }
 
 func attr(n *html.Node, key string) (string, bool) {

@@ -170,7 +170,7 @@ func workflowRubric(base string) string {
 // text runs a single isolated, tool-free model call.
 func (p piCall) text(ctx context.Context, message string, files []string) (string, float64, error) {
 	cfg := p.cfg
-	home, err := os.MkdirTemp("", "exhibit-eval-pi-*")
+	home, err := os.MkdirTemp("", "jigsmith-eval-pi-*")
 	if err != nil {
 		return "", 0, err
 	}

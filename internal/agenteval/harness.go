@@ -16,7 +16,7 @@ import (
 )
 
 // variantRolePrompt is the role prompt override a variant asks for, or "" for
-// Exhibit's default.
+// Jigsmith's default.
 func variantRolePrompt(s *Suite, v Variant, defaultRole string) (string, error) {
 	role := ""
 	if v.SystemPromptFile != "" {
@@ -174,20 +174,20 @@ func (h *harness) awaitSettle(ctx context.Context, path string, events *bufio.Sc
 		}
 		ev := tracker.observe(data)
 		switch ev.Type {
-		case "exhibit_artifact_saved":
+		case "jigsmith_artifact_saved":
 			conv.ArtifactID = ev.ArtifactID
 		case "agent_settled":
 			if tracker.providerError != "" {
 				return fmt.Errorf("provider error: %s", tracker.providerError)
 			}
 			return nil
-		case "exhibit_stream_gap", "exhibit_session_closed":
+		case "jigsmith_stream_gap", "jigsmith_session_closed":
 			return fmt.Errorf("incomplete event stream: %s", ev.Type)
-		case "exhibit_interaction", "exhibit_questions":
+		case "jigsmith_interaction", "jigsmith_questions":
 			if !ev.Pending {
 				continue
 			}
-			if ev.Type == "exhibit_interaction" && ev.Kind != "questions" {
+			if ev.Type == "jigsmith_interaction" && ev.Kind != "questions" {
 				if ev.Blocking {
 					return fmt.Errorf("unhandled interaction %q", ev.Kind)
 				}
